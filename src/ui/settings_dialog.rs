@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ScrollHandle, SharedString, div, prelude::*, px, rgb, rgba,
+    ScrollHandle, SharedString, div, prelude::*, px, rgb,
 };
 
 use crate::app::StarsTermAiApp;
@@ -72,8 +72,8 @@ type PickCallback = Rc<dyn Fn(&mut StarsTermAiApp, usize, &mut Context<StarsTerm
 pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElement {
     let active = app.settings_tab;
     let dropdown = dropdown_panel(app, active, cx);
-    // 卡片 bounds 探针：记录设置卡片在窗口中的实际位置与尺寸（窗口缩放 / 压缩时同步更新），
-    // 用于把选择框的窗口坐标换算为卡片坐标，让下拉浮层在卡片级精准定位。
+    // 卡片 bounds 探针：记录设置主体区域在窗口中的实际位置与尺寸（窗口缩放 / 压缩时同步更新），
+    // 用于把选择框的窗口坐标换算为容器坐标，让下拉浮层在卡片级精准定位。
     let weak_card = cx.weak_entity();
     let card_probe = gpui::canvas(
         |_, _, _| {},
@@ -97,22 +97,15 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
     .left(px(0.))
     .size_full();
 
-    let card = div()
-        .id("settings-card")
+    let body = div()
+        .id("settings-body")
         .relative()
-        .w(px(800.))
-        .max_w(gpui::relative(0.94))
-        .min_h(px(560.))
-        .max_h(gpui::relative(0.88))
         .flex()
         .flex_col()
-        .bg(rgb(theme::surface()))
-        .border_1()
-        .border_color(rgb(theme::border()))
-        .rounded(px(theme::radius_card()))
-        .overflow_hidden()
+        .flex_1()
+        .min_h(px(500.))
         .child(card_probe)
-        // 点卡片内空白处或其它控件：先收起已展开的下拉；同时拦住冒泡，避免触发遮罩的「关闭弹窗」。
+        // 点内容区空白处或其它控件：先收起已展开的下拉；同时拦住冒泡。
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -120,7 +113,6 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
                 cx.stop_propagation();
             }),
         )
-        .child(header(cx))
         .child(
             div()
                 .flex_1()
@@ -131,111 +123,57 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
         )
         .child(footer(cx))
         // 下拉浮层最后绘制（位于弹窗内容上方），不占布局高度。
-        .when_some(dropdown, |el, panel| el.child(panel));
+        .when_some(dropdown, |el, panel| el.child(panel))
+        .into_any_element();
 
-    div()
-        .id("settings-mask")
-        .absolute()
-        .top(px(0.))
-        .left(px(0.))
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(rgba(0x00000052))
-        // 拖动背景透明度滑轨时，整个遮罩层（覆盖全窗）跟随鼠标更新，移出滑轨也不中断。
-        .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-            if this.bg_slider_dragging {
-                this.update_bg_transparency_from_x(f32::from(ev.position.x), false, cx);
+    let weak_close = cx.weak_entity();
+    let on_close = Rc::new(move |_w: &mut gpui::Window, cx: &mut gpui::App| {
+        let _ = weak_close.update(cx, |this, cx| {
+            if this.settings_dropdown.is_some() {
+                this.close_settings_dropdown(cx);
+            } else {
+                this.close_settings_dialog(cx);
             }
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| this.finish_bg_slider_drag(cx)),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                // 下拉展开时点遮罩：只收起下拉，不关闭设置弹窗。
-                if this.settings_dropdown.is_some() {
-                    this.close_settings_dropdown(cx);
-                } else {
-                    this.close_settings_dialog(cx);
+        });
+    });
+    let weak_move = cx.weak_entity();
+    let on_mask_mouse_move = Rc::new(
+        move |ev: &MouseMoveEvent, _w: &mut gpui::Window, cx: &mut gpui::App| {
+            let x = f32::from(ev.position.x);
+            let _ = weak_move.update(cx, |this, cx| {
+                // 拖动背景透明度滑轨时，整个遮罩层（覆盖全窗）跟随鼠标更新，移出滑轨也不中断。
+                if this.bg_slider_dragging {
+                    this.update_bg_transparency_from_x(x, false, cx);
                 }
-                cx.stop_propagation();
-            }),
-        )
-        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
-            if ev.keystroke.key.eq_ignore_ascii_case("escape") {
-                if this.settings_dropdown.is_some() {
-                    this.close_settings_dropdown(cx);
-                } else {
-                    this.close_settings_dialog(cx);
-                }
-                cx.stop_propagation();
-            }
-        }))
-        .child(card)
-        .into_any_element()
-}
+            });
+        },
+    );
+    let weak_up = cx.weak_entity();
+    let on_mask_mouse_up = Rc::new(
+        move |_ev: &gpui::MouseUpEvent, _w: &mut gpui::Window, cx: &mut gpui::App| {
+            let _ = weak_up.update(cx, |this, cx| this.finish_bg_slider_drag(cx));
+        },
+    );
 
-fn header(cx: &mut Context<StarsTermAiApp>) -> AnyElement {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_3))
-        .h(px(60.))
-        .px(px(theme::SPACE_4))
-        .border_b_1()
-        .border_color(rgb(theme::border_soft()))
-        .child(
-            div()
-                .size(px(32.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(theme::radius_card()))
-                .bg(rgb(theme::accent_wash()))
-                .child(widgets::icon(
-                    icon::SETTINGS,
-                    theme::ICON_LG,
-                    theme::accent(),
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(px(theme::TEXT_TITLE))
-                        .line_height(px(theme::LINE_TITLE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme::text()))
-                        .child("设置"),
-                )
-                .child(
-                    div()
-                        .text_size(px(theme::TEXT_MICRO))
-                        .line_height(px(theme::LINE_MICRO))
-                        .text_color(rgb(theme::text_faint()))
-                        .child("Stars TermAI · 偏好与系统配置"),
-                ),
-        )
-        .child(div().flex_1())
-        .child(widgets::icon_button(
-            "settings-close-x",
-            icon::X,
-            14.,
-            theme::text_faint(),
-            cx.listener(|this, _, _, cx| this.close_settings_dialog(cx)),
-        ))
-        .into_any_element()
+    crate::ui::dialog::shell(
+        "settings",
+        "设置",
+        Some("Stars TermAI · 偏好与系统配置".to_string()),
+        crate::ui::dialog::DialogSize::Lg,
+        body,
+        div().into_any_element(),
+        Some(on_close),
+        None,
+        crate::ui::dialog::ShellOptions {
+            min_height: Some(560.),
+            on_mask_mouse_move: Some(on_mask_mouse_move),
+            on_mask_mouse_up: Some(on_mask_mouse_up),
+            hide_footer: true,
+            scroll: None,
+        },
+        cx,
+    )
 }
-
 fn sidebar(active: SettingsTab, cx: &mut Context<StarsTermAiApp>) -> AnyElement {
     div()
         .w(px(174.))
@@ -325,43 +263,58 @@ fn content(
         SettingsTab::About => about_tab(app, cx),
     };
     div()
-        .id("settings-content-scroll")
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
+        .relative()
         .flex()
         .flex_col()
-        .gap(px(theme::SPACE_3))
-        .p(px(theme::SPACE_5))
-        .overflow_y_scroll()
+        .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
         .child(
             div()
-                .flex_none()
+                .id("settings-content-scroll")
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .flex_1()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .gap(px(theme::SPACE_3))
+                .p(px(theme::SPACE_5))
+                .overflow_y_scroll()
+                .track_scroll(&app.settings_content_scroll)
                 .child(
                     div()
-                        .text_size(px(theme::TEXT_TITLE))
-                        .line_height(px(theme::LINE_TITLE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme::text()))
-                        .child(active.label()),
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(theme::TEXT_TITLE))
+                                .line_height(px(theme::LINE_TITLE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(theme::text()))
+                                .child(active.label()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(theme::TEXT_MICRO))
+                                .line_height(px(theme::LINE_MICRO))
+                                .text_color(rgb(theme::text_faint()))
+                                .child(active.subtitle()),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(px(theme::TEXT_MICRO))
-                        .line_height(px(theme::LINE_MICRO))
-                        .text_color(rgb(theme::text_faint()))
-                        .child(active.subtitle()),
-                ),
+                .children(body),
         )
-        .children(body)
+        .child(widgets::scroll_thumb(
+            app.settings_content_scroll.clone(),
+            widgets::ScrollAxis::Vertical,
+        ))
         .into_any_element()
 }
 
 fn footer(cx: &mut Context<StarsTermAiApp>) -> AnyElement {
     div()
+        .w_full()
         .flex_none()
         .flex()
         .items_center()

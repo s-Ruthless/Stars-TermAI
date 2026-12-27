@@ -56,16 +56,23 @@ pub fn render(
         .child(head(app, panel_w, cx))
         .child(
             div()
-                .id("ai-chat")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&app.chat_scroll)
+                .relative()
                 .flex()
                 .flex_col()
-                .items_start()
-                .gap(px(theme::SPACE_3))
-                .p(px(theme::SPACE_4))
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("ai-chat")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&app.chat_scroll)
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(theme::SPACE_3))
+                        .p(px(theme::SPACE_4))
                 .when(empty, |el| {
                     let tip = if !has_session {
                         "当前没有会话，无法发送。请在左侧点击主机打开终端后再使用 AI 运维助手；每个会话拥有独立的 AI 对话记录。"
@@ -124,6 +131,11 @@ pub fn render(
                     )
                 })
                 .children(messages),
+                )
+                .child(widgets::scroll_thumb(
+                    app.chat_scroll.clone(),
+                    widgets::ScrollAxis::Vertical,
+                )),
         )
         .child(input_area(app, ai_focused, cx))
 }

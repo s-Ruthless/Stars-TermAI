@@ -624,33 +624,46 @@ fn file_pane(
         )
         .child(
             div()
-                .id(("remote-file", tab_id))
+                .relative()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .py(px(theme::SPACE_1))
-                // 左键点击列表空白处：取消当前文件选择（条目的左键按下由文件行先标记，避免误清多选）。
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.clear_remote_selection_on_blank(tab_id, cx);
-                    }),
+                .child(
+                    div()
+                        .id(("remote-file", tab_id))
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&app.file_list_scroll)
+                        .py(px(theme::SPACE_1))
+                        // 左键点击列表空白处：取消当前文件选择（条目的左键按下由文件行先标记，避免误清多选）。
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.clear_remote_selection_on_blank(tab_id, cx);
+                            }),
+                        )
+                        // 右键列表空白处：弹出上传文件菜单（条目自身右键会拦截冒泡）。
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_remote_blank_menu(
+                                    tab_id,
+                                    f32::from(event.position.x),
+                                    f32::from(event.position.y),
+                                    cx,
+                                );
+                            }),
+                        )
+                        .when_some(empty_content, |el, content| el.child(content))
+                        .children(rows),
                 )
-                // 右键列表空白处：弹出上传文件菜单（条目自身右键会拦截冒泡）。
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_remote_blank_menu(
-                            tab_id,
-                            f32::from(event.position.x),
-                            f32::from(event.position.y),
-                            cx,
-                        );
-                    }),
-                )
-                .when_some(empty_content, |el, content| el.child(content))
-                .children(rows),
+                .child(widgets::scroll_thumb(
+                    app.file_list_scroll.clone(),
+                    widgets::ScrollAxis::Vertical,
+                )),
         )
 }
 

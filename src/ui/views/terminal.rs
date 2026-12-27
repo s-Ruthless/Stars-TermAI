@@ -907,34 +907,51 @@ pub fn render(
         .child(
             canvas.child(
                 div()
-                    .id("terminal-scroll")
                     .relative()
                     .flex()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .when(!soft_wrap, |el| el.overflow_x_scroll())
-                    .track_scroll(&app.terminal_scroll)
-                    .on_scroll(cx.listener(|_, _, _, cx| {
-                        cx.notify();
-                    }))
-                    .font(theme::mono_font())
-                    .text_size(px(font_size))
-                    .line_height(px(line_height))
                     .child(
                         div()
+                            .id("terminal-scroll")
                             .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
                             .flex_col()
-                            .flex_none()
-                            .when(soft_wrap, |el| el.w_full())
-                            .when(!soft_wrap, |el| el.min_w(px(min_content_w)))
-                            .px(px(PAD_X))
-                            .py(px(PAD_Y))
-                            .children(rows),
+                            .overflow_y_scroll()
+                            .when(!soft_wrap, |el| el.overflow_x_scroll())
+                            .track_scroll(&app.terminal_scroll)
+                            .on_scroll(cx.listener(|_, _, _, cx| {
+                                cx.notify();
+                            }))
+                            .font(theme::mono_font())
+                            .text_size(px(font_size))
+                            .line_height(px(line_height))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_none()
+                                    .when(soft_wrap, |el| el.w_full())
+                                    .when(!soft_wrap, |el| el.min_w(px(min_content_w)))
+                                    .px(px(PAD_X))
+                                    .py(px(PAD_Y))
+                                    .children(rows),
+                            )
+                            .child(input_canvas),
                     )
-                    .child(input_canvas),
+                    .child(crate::ui::widgets::scroll_thumb(
+                        app.terminal_scroll.clone(),
+                        crate::ui::widgets::ScrollAxis::Vertical,
+                    ))
+                    .when(!soft_wrap, |el| {
+                        el.child(crate::ui::widgets::scroll_thumb(
+                            app.terminal_scroll.clone(),
+                            crate::ui::widgets::ScrollAxis::Horizontal,
+                        ))
+                    }),
             ),
         )
         // 底部提示行始终占固定高度：连接中提示“正在连接…”后切换为已连接时隐藏文字，

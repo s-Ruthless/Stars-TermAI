@@ -112,7 +112,9 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
         )
         .child(
             div()
-                .id("audit-dialog-list")
+                .relative()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h(px(380.))
                 .mx(px(theme::SPACE_3))
@@ -121,8 +123,22 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
                 .border_1()
                 .border_color(rgb(theme::border()))
                 .bg(rgb(theme::bg()))
-                .overflow_y_scroll()
-                .children(rows),
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id("audit-dialog-list")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&app.audit_scroll)
+                        .children(rows),
+                )
+                .child(widgets::scroll_thumb(
+                    app.audit_scroll.clone(),
+                    widgets::ScrollAxis::Vertical,
+                )),
         )
         .into_any_element();
 
@@ -175,6 +191,10 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
         footer,
         Some(on_close.clone()),
         Some(on_close),
+        dialog::ShellOptions {
+            scroll: Some(app.dialog_body_scroll.clone()),
+            ..Default::default()
+        },
         cx,
     )
 }

@@ -1114,6 +1114,20 @@ impl StarsTermAiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 任意模态弹窗打开时，焦点可能仍停留在终端上：拦截全部按键，避免字母输入落到 SSH 会话。
+        if self.settings_open
+            || self.ai_settings_open
+            || self.audit_dialog_open
+            || self.new_conn_open
+            || self.confirm.is_some()
+            || self.folder_dialog.is_some()
+            || self.rename_group.is_some()
+            || self.rename_session.is_some()
+            || self.paste_pending.is_some()
+        {
+            cx.stop_propagation();
+            return;
+        }
         let ks = &event.keystroke;
         let ctrl = ks.modifiers.control || ks.modifiers.platform;
         let shift = ks.modifiers.shift;

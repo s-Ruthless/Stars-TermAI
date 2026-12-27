@@ -1,5 +1,9 @@
 //! 「新建连接」弹窗：分组下拉（浮层，不撑高弹窗）+ 主机地址 / 端口 / 登录账户 / 密码 / 备注名。
 //! 字段级校验、测试连接、粘贴 user@host:port 自动拆分；提交后按当前会话状态复用或新建会话页签。
+//!
+//! 外壳保留手写（W1 方案 B）：本弹窗需要 400px 紧凑宽度、分组下拉就地跟随表单布局滚动，
+//! 以及 Esc 先清焦点再关闭 / Enter 在输入法组合态拦截提交的特殊键盘语义；迁移到统一 shell
+//! 会引入宽度档位错配与下拉定位回归。Esc / Enter / 打开时聚焦主机地址三项语义已与 shell 对齐。
 
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, MouseButton, div, prelude::*, px,
@@ -148,6 +152,7 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> impl In
         .min_h_0()
         .w_full()
         .overflow_y_scroll()
+        .track_scroll(&app.new_conn_scroll)
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_3))
@@ -276,6 +281,7 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> impl In
                     if this.new_conn_group_open {
                         this.close_new_conn_group_dropdown(cx);
                     } else {
+                        window.blur(cx);
                         this.close_new_connection(cx);
                     }
                 }
@@ -328,7 +334,19 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> impl In
                     cx.listener(|this, _, _, cx| this.close_new_connection(cx)),
                 )),
         )
-        .child(form)
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(form)
+                .child(crate::ui::widgets::scroll_thumb(
+                    app.new_conn_scroll.clone(),
+                    crate::ui::widgets::ScrollAxis::Vertical,
+                )),
+        )
         .child(
             div()
                 .flex()
@@ -635,13 +653,26 @@ fn dropdown_panel(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> Any
         )
         .child(
             div()
-                .id("nc-group-option-list")
+                .relative()
                 .flex()
                 .flex_col()
                 .w_full()
                 .max_h(px(168.))
-                .overflow_y_scroll()
-                .children(options),
+                .child(
+                    div()
+                        .id("nc-group-option-list")
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .max_h(px(168.))
+                        .overflow_y_scroll()
+                        .track_scroll(&app.new_conn_group_scroll)
+                        .children(options),
+                )
+                .child(crate::ui::widgets::scroll_thumb(
+                    app.new_conn_group_scroll.clone(),
+                    crate::ui::widgets::ScrollAxis::Vertical,
+                )),
         )
         .into_any_element()
 }

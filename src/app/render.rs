@@ -244,6 +244,10 @@ fn paste_confirm_overlay(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>)
         footer,
         Some(on_close),
         Some(on_enter),
+        crate::ui::dialog::ShellOptions {
+            scroll: Some(app.dialog_body_scroll.clone()),
+            ..Default::default()
+        },
         cx,
     )
 }

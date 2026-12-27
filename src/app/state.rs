@@ -312,6 +312,19 @@ pub struct StarsTermAiApp {
     pub installed_mono_fonts: Vec<String>,
     /// 设置弹窗「终端字体」下拉列表的纵向滚动状态。
     pub settings_font_scroll: ScrollHandle,
+    /// 设置弹窗右侧内容区的纵向滚动状态（统一滚动条指示器）。
+    pub settings_content_scroll: ScrollHandle,
+    /// 文件管理远程文件列表的纵向滚动状态。
+    pub file_list_scroll: ScrollHandle,
+    /// 状态监控面板的纵向滚动状态。
+    pub monitor_scroll: ScrollHandle,
+    /// 审计日志弹窗列表的纵向滚动状态。
+    pub audit_scroll: ScrollHandle,
+    /// 通用弹窗（dialog::shell）主体滚动状态。
+    pub dialog_body_scroll: ScrollHandle,
+    /// 新建连接弹窗表单与分组下拉的滚动状态。
+    pub new_conn_scroll: ScrollHandle,
+    pub new_conn_group_scroll: ScrollHandle,
     /// 文件管理路径面包屑的横向滚动状态与上一次记录的路径（路径变化时自动滚到末级目录）。
     pub remote_crumb_scroll: ScrollHandle,
     pub remote_crumb_cwd: std::cell::RefCell<String>,

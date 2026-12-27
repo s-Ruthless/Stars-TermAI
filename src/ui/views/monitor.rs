@@ -40,44 +40,58 @@ pub fn render(
     };
     let m = m.clone();
     div()
-        .id("monitor-scroll")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
+        .id("monitor-root")
+        .relative()
         .flex()
         .flex_col()
-        .gap(px(theme::SPACE_3))
-        .p(px(theme::SPACE_3))
-        .child(host_strip(&m))
+        .flex_1()
+        .min_h_0()
         .child(
             div()
-                .flex_none()
+                .id("monitor-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&app.monitor_scroll)
                 .flex()
                 .flex_col()
-                .gap(px(theme::SPACE_2))
-                .child(metric_row(
-                    "CPU 使用率",
-                    &format!("{}%", m.cpu.percent),
-                    &m.cpu.sub,
-                    Some((m.cpu.percent, m.cpu.level)),
-                ))
-                .child(metric_row(
-                    "内存",
-                    &format!("{}%", m.mem.percent),
-                    &m.mem.sub,
-                    Some((m.mem.percent, m.mem.level)),
-                ))
-                .child(metric_row(
-                    "磁盘 /",
-                    &format!("{}%", m.disk.percent),
-                    &m.disk.sub,
-                    Some((m.disk.percent, m.disk.level)),
-                ))
-                // 网络吞吐不做百分比进度条（吞吐不是占用率），改为纯文本上下行速率。
-                .child(metric_row("网络吞吐", &m.net.value, &m.net.sub, None)),
+                .gap(px(theme::SPACE_3))
+                .p(px(theme::SPACE_3))
+                .child(host_strip(&m))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_2))
+                        .child(metric_row(
+                            "CPU 使用率",
+                            &format!("{}%", m.cpu.percent),
+                            &m.cpu.sub,
+                            Some((m.cpu.percent, m.cpu.level)),
+                        ))
+                        .child(metric_row(
+                            "内存",
+                            &format!("{}%", m.mem.percent),
+                            &m.mem.sub,
+                            Some((m.mem.percent, m.mem.level)),
+                        ))
+                        .child(metric_row(
+                            "磁盘 /",
+                            &format!("{}%", m.disk.percent),
+                            &m.disk.sub,
+                            Some((m.disk.percent, m.disk.level)),
+                        ))
+                        // 网络吞吐不做百分比进度条（吞吐不是占用率），改为纯文本上下行速率。
+                        .child(metric_row("网络吞吐", &m.net.value, &m.net.sub, None)),
+                )
+                .child(process_panel(&m, app.monitor_process_sort, cx))
+                .child(disk_panel(&m)),
         )
-        .child(process_panel(&m, app.monitor_process_sort, cx))
-        .child(disk_panel(&m))
+        .child(crate::ui::widgets::scroll_thumb(
+            app.monitor_scroll.clone(),
+            crate::ui::widgets::ScrollAxis::Vertical,
+        ))
 }
 
 fn host_strip(m: &MonitorSnapshot) -> impl IntoElement {

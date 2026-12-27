@@ -356,3 +356,80 @@ pub fn progress_bar(percent: u8, level: Level, flex: bool) -> impl IntoElement {
             )
         })
 }
+
+/// 自绘滚动滑块的方向。
+#[derive(Clone, Copy)]
+pub enum ScrollAxis {
+    Vertical,
+    Horizontal,
+}
+
+/// 统一观感的滚动条指示器：轨道透明，只在内容溢出时绘制细圆角滑块。
+///
+/// 放在滚动容器**外侧**的 `relative` 父容器里（与滚动区同级、最后绘制），
+/// 只读取 [`gpui::ScrollHandle`] 的偏移/视口/最大偏移做指示，不接管滚动逻辑与鼠标事件。
+pub fn scroll_thumb(scroll: gpui::ScrollHandle, axis: ScrollAxis) -> impl IntoElement {
+    let indicator = gpui::canvas(
+        move |_bounds, _window, _cx| {},
+        move |bounds, _, window, _cx| {
+            let (max_offset, viewport, track_len, thickness) = match axis {
+                ScrollAxis::Vertical => (
+                    f32::from(scroll.max_offset().y),
+                    f32::from(scroll.bounds().size.height),
+                    f32::from(bounds.size.height),
+                    f32::from(bounds.size.width),
+                ),
+                ScrollAxis::Horizontal => (
+                    f32::from(scroll.max_offset().x),
+                    f32::from(scroll.bounds().size.width),
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
+                ),
+            };
+            if max_offset <= 0.5 || viewport <= 1. || track_len <= 1. {
+                return;
+            }
+            let content = viewport + max_offset;
+            let thumb_len = (track_len * viewport / content)
+                .clamp(theme::SCROLLBAR_MIN_THUMB.min(track_len), track_len);
+            let offset = match axis {
+                ScrollAxis::Vertical => -f32::from(scroll.offset().y),
+                ScrollAxis::Horizontal => -f32::from(scroll.offset().x),
+            }
+            .clamp(0., max_offset);
+            let travel = (track_len - thumb_len).max(0.);
+            let pos = if max_offset > 0. {
+                travel * (offset / max_offset)
+            } else {
+                0.
+            };
+            let origin = match axis {
+                ScrollAxis::Vertical => gpui::point(bounds.origin.x, bounds.origin.y + px(pos)),
+                ScrollAxis::Horizontal => gpui::point(bounds.origin.x + px(pos), bounds.origin.y),
+            };
+            let size = match axis {
+                ScrollAxis::Vertical => gpui::size(px(thickness), px(thumb_len)),
+                ScrollAxis::Horizontal => gpui::size(px(thumb_len), px(thickness)),
+            };
+            let quad = gpui::fill(gpui::Bounds::new(origin, size), rgb(theme::border()))
+                .corner_radii(gpui::Corners::all(px(theme::SCROLLBAR_RADIUS)));
+            window.paint_quad(quad);
+        },
+    );
+    match axis {
+        ScrollAxis::Vertical => div()
+            .absolute()
+            .top(px(theme::SCROLLBAR_INSET))
+            .bottom(px(theme::SCROLLBAR_INSET))
+            .right(px(theme::SCROLLBAR_INSET))
+            .w(px(theme::SCROLLBAR_WIDTH))
+            .child(indicator),
+        ScrollAxis::Horizontal => div()
+            .absolute()
+            .left(px(theme::SCROLLBAR_INSET))
+            .right(px(theme::SCROLLBAR_INSET))
+            .bottom(px(theme::SCROLLBAR_INSET))
+            .h(px(theme::SCROLLBAR_WIDTH))
+            .child(indicator),
+    }
+}

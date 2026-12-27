@@ -73,6 +73,10 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
         footer,
         Some(on_close),
         Some(on_enter),
+        dialog::ShellOptions {
+            scroll: Some(app.dialog_body_scroll.clone()),
+            ..Default::default()
+        },
         cx,
     )
 }

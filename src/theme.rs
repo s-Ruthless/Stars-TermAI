@@ -42,6 +42,13 @@ pub const ICON_SM: f32 = 12.;
 pub const ICON_MD: f32 = 14.;
 pub const ICON_LG: f32 = 16.;
 
+/// 全局滚动条令牌：轨道透明，仅绘制细圆角滑块（颜色取 `border()`）。
+pub const SCROLLBAR_WIDTH: f32 = 8.;
+pub const SCROLLBAR_RADIUS: f32 = 4.;
+pub const SCROLLBAR_MIN_THUMB: f32 = 24.;
+/// 滑块与滚动区边缘的留白。
+pub const SCROLLBAR_INSET: f32 = 2.;
+
 // ---------------- 字体 ----------------
 
 pub const FONT_UI: &str = "Segoe UI";

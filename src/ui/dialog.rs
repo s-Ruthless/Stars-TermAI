@@ -4,14 +4,18 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Window,
-    div, prelude::*, px, rgb, rgba,
+    AnyElement, App, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ScrollHandle, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use crate::theme;
 
 /// 关闭/触发回调（Esc、遮罩、Enter 触发主按钮时使用）。
 pub type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+/// 遮罩层鼠标移动接管回调（如拖动设置弹窗的背景透明度滑轨）。
+pub type MaskMouseMoveHandler = Rc<dyn Fn(&MouseMoveEvent, &mut Window, &mut App)>;
+/// 遮罩层鼠标松开接管回调。
+pub type MaskMouseUpHandler = Rc<dyn Fn(&MouseUpEvent, &mut Window, &mut App)>;
 
 /// 弹窗宽度档位：只保留三档，避免每个弹窗各写一个宽度。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +38,21 @@ impl DialogSize {
     }
 }
 
+/// 统一外壳的可选扩展项（默认零值，不影响普通弹窗）。
+#[derive(Default, Clone)]
+pub struct ShellOptions {
+    /// 卡片最小高度（设置中心等需要固定工作区高度的弹窗使用）。
+    pub min_height: Option<f32>,
+    /// 需要在整个遮罩层接管鼠标移动的交互（如设置背景透明度滑轨拖动）。
+    pub on_mask_mouse_move: Option<MaskMouseMoveHandler>,
+    /// 需要在整个遮罩层接管鼠标松开结束的交互（如设置背景透明度滑轨拖动）。
+    pub on_mask_mouse_up: Option<MaskMouseUpHandler>,
+    /// 隐藏 shell 自带底部按钮区（内容内部自带底栏时使用，如设置中心）。
+    pub hide_footer: bool,
+    /// 主体滚动区的 ScrollHandle；提供时叠加全局统一的自绘滚动条指示器。
+    pub scroll: Option<ScrollHandle>,
+}
+
 /// 构造统一弹窗。
 ///
 /// - 宽度只取 `DialogSize` 三档，并限制为窗口 94% 宽度；
@@ -50,6 +69,7 @@ pub fn shell(
     footer: AnyElement,
     on_close: Option<CloseHandler>,
     on_enter: Option<CloseHandler>,
+    options: ShellOptions,
     _cx: &mut App,
 ) -> AnyElement {
     let width = size.width();
@@ -94,35 +114,59 @@ pub fn shell(
         .border_1()
         .border_color(rgb(theme::border()))
         .rounded(px(theme::radius_card()))
+        .when_some(options.min_height, |el, min_h| el.min_h(px(min_h)))
         .shadow(theme::shadow_modal())
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(header)
         .child(
             div()
-                .id(format!("{id}-body"))
+                .relative()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .child(body),
+                .child(
+                    div()
+                        .id(format!("{id}-body"))
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .when_some(options.scroll.clone(), |el, handle| {
+                            el.track_scroll(&handle)
+                        })
+                        .child(body),
+                )
+                .when_some(options.scroll.clone(), |el, handle| {
+                    el.child(crate::ui::widgets::scroll_thumb(
+                        handle,
+                        crate::ui::widgets::ScrollAxis::Vertical,
+                    ))
+                }),
         )
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(theme::SPACE_2))
-                .px(px(theme::SPACE_4))
-                .py(px(theme::SPACE_3))
-                .border_t_1()
-                .border_color(rgb(theme::border_soft()))
-                .child(footer),
-        );
+        .when(!options.hide_footer, |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(theme::SPACE_2))
+                    .px(px(theme::SPACE_4))
+                    .py(px(theme::SPACE_3))
+                    .border_t_1()
+                    .border_color(rgb(theme::border_soft()))
+                    .child(footer),
+            )
+        });
 
     let close_click = on_close.clone();
     let close_key = on_close;
     let enter_key = on_enter;
+    let mask_move = options.on_mask_mouse_move.clone();
+    let mask_up = options.on_mask_mouse_up.clone();
     div()
         .id(format!("{id}-mask"))
         .absolute()
@@ -133,6 +177,16 @@ pub fn shell(
         .items_center()
         .justify_center()
         .bg(rgba(0x00000052))
+        .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
+            if let Some(handler) = mask_move.as_ref() {
+                handler(ev, window, cx);
+            }
+        })
+        .on_mouse_up(MouseButton::Left, move |ev: &MouseUpEvent, window, cx| {
+            if let Some(handler) = mask_up.as_ref() {
+                handler(ev, window, cx);
+            }
+        })
         .on_mouse_down(
             MouseButton::Left,
             move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
