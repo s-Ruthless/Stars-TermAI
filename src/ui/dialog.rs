@@ -1,0 +1,164 @@
+//! 统一弹窗外壳：半透明遮罩 + 居中卡片（标题 / 可滚动内容 / 按钮区）。
+//! 所有模态弹窗共用同一套宽度档位、圆角、边框、遮罩与 Esc / Enter / 点击遮罩关闭行为。
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Window,
+    div, prelude::*, px, rgb, rgba,
+};
+
+use crate::theme;
+
+/// 关闭/触发回调（Esc、遮罩、Enter 触发主按钮时使用）。
+pub type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// 弹窗宽度档位：只保留三档，避免每个弹窗各写一个宽度。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogSize {
+    /// 380px：单输入框、危险确认等轻量弹窗。
+    Sm,
+    /// 560px：AI 设置、粘贴确认等中等表单。
+    Md,
+    /// 800px：设置中心、审计日志等复杂弹窗。
+    Lg,
+}
+
+impl DialogSize {
+    pub fn width(self) -> f32 {
+        match self {
+            DialogSize::Sm => 380.,
+            DialogSize::Md => 560.,
+            DialogSize::Lg => 800.,
+        }
+    }
+}
+
+/// 构造统一弹窗。
+///
+/// - 宽度只取 `DialogSize` 三档，并限制为窗口 94% 宽度；
+/// - `body` 自动放入滚动区，超出高度时纵向滚动；
+/// - `on_close = None` 用于危险确认类弹窗：点遮罩不关闭（必须明确点取消/确认），Esc 仍可取消；
+/// - `on_enter` 用于 Enter 触发 footer 中第一个 Primary 按钮。
+#[allow(clippy::too_many_arguments)]
+pub fn shell(
+    id: &'static str,
+    title: impl Into<gpui::SharedString>,
+    subtitle: Option<String>,
+    size: DialogSize,
+    body: AnyElement,
+    footer: AnyElement,
+    on_close: Option<CloseHandler>,
+    on_enter: Option<CloseHandler>,
+    _cx: &mut App,
+) -> AnyElement {
+    let width = size.width();
+    let header = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .px(px(theme::SPACE_4))
+        .pt(px(theme::SPACE_4))
+        .pb(px(theme::SPACE_3))
+        .border_b_1()
+        .border_color(rgb(theme::border_soft()))
+        .child(
+            div()
+                .text_size(px(theme::TEXT_TITLE))
+                .line_height(px(theme::LINE_TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::text()))
+                .child(title.into()),
+        )
+        .when_some(subtitle, |el, sub| {
+            el.child(
+                div()
+                    .truncate()
+                    .text_size(px(theme::TEXT_MICRO))
+                    .line_height(px(theme::LINE_MICRO))
+                    .text_color(rgb(theme::text_faint()))
+                    .child(sub),
+            )
+        });
+
+    let card = div()
+        .id(format!("{id}-card"))
+        .w(px(width))
+        .max_w(gpui::relative(0.94))
+        .max_h(gpui::relative(0.88))
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .bg(rgb(theme::surface()))
+        .border_1()
+        .border_color(rgb(theme::border()))
+        .rounded(px(theme::radius_card()))
+        .shadow(theme::shadow_modal())
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(header)
+        .child(
+            div()
+                .id(format!("{id}-body"))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(body),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(theme::SPACE_2))
+                .px(px(theme::SPACE_4))
+                .py(px(theme::SPACE_3))
+                .border_t_1()
+                .border_color(rgb(theme::border_soft()))
+                .child(footer),
+        );
+
+    let close_click = on_close.clone();
+    let close_key = on_close;
+    let enter_key = on_enter;
+    div()
+        .id(format!("{id}-mask"))
+        .absolute()
+        .top(px(0.))
+        .left(px(0.))
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgba(0x00000052))
+        .on_mouse_down(
+            MouseButton::Left,
+            move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                if let Some(close) = close_click.as_ref() {
+                    close(window, cx);
+                }
+                cx.stop_propagation();
+            },
+        )
+        .on_key_down(
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                let key = event.keystroke.key.as_str();
+                if key.eq_ignore_ascii_case("escape") {
+                    if let Some(close) = close_key.as_ref() {
+                        close(window, cx);
+                        cx.stop_propagation();
+                    }
+                } else if (key.eq_ignore_ascii_case("enter") || key.eq_ignore_ascii_case("return"))
+                    && !event.keystroke.modifiers.shift
+                    && let Some(enter) = enter_key.as_ref()
+                {
+                    enter(window, cx);
+                    cx.stop_propagation();
+                }
+            },
+        )
+        .child(card)
+        .into_any_element()
+}

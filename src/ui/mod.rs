@@ -1,0 +1,22 @@
+//! UI 层：按界面区域拆分的各渲染模块与通用小组件。
+
+pub mod ai_panel;
+pub mod ai_settings_dialog;
+pub mod audit_dialog;
+pub mod confirm_dialog;
+pub mod context_menu;
+pub mod dialog;
+pub mod logo;
+pub mod new_conn_dialog;
+pub mod new_folder_dialog;
+pub mod rename_group_dialog;
+pub mod rename_session_dialog;
+pub mod right_dock;
+pub mod session_panel;
+pub mod settings_dialog;
+pub mod status_bar;
+pub mod tab_bar;
+pub mod text_input;
+pub mod titlebar;
+pub mod views;
+pub mod widgets;
