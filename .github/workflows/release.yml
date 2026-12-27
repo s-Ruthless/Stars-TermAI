@@ -97,7 +97,7 @@ jobs:
             dist/Stars-TermAI-Setup-*.exe
             dist/Stars-TermAI-Setup-*.exe.sha256
 
-      - name: Sync code and tag to Gitee
+      - name: Sync tag to Gitee
         if: ${{ env.GITEE_TOKEN != '' }}
         shell: pwsh
         run: |
@@ -106,7 +106,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             git remote set-url gitee $remote
           }
-          git push gitee "HEAD:refs/heads/main" "refs/tags/${{ github.ref_name }}" --force
+          git push gitee "refs/tags/${{ github.ref_name }}" --force
 
       - name: Sync release to Gitee
         if: ${{ env.GITEE_TOKEN != '' }}
