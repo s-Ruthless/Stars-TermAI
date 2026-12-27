@@ -83,7 +83,7 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
                 .text_size(px(theme::TEXT_MICRO))
                 .line_height(px(theme::LINE_MICRO))
                 .text_color(rgb(theme::text_faint()))
-                .child("点击「立即更新」后将自动下载安装包、校验 SHA256 并静默安装，完成后自动重启到新版本。"),
+                .child("点击「立即更新」后将自动下载安装包、校验 SHA256 并弹出安装进度窗口，无需点击即可自动完成安装并重启到新版本。"),
         )
         .into_any_element();
 

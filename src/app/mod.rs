@@ -801,7 +801,7 @@ impl StarsTermAiApp {
         }
     }
 
-    /// 点击底部更新提示：后台下载安装包（校验 SHA256）后静默安装并重启到新版本。
+    /// 点击底部更新提示：后台下载安装包（校验 SHA256）后显示安装进度并自动完成安装，重启到新版本。
     pub fn start_update_download(&mut self, cx: &mut Context<Self>) {
         if self.downloading_update {
             return;

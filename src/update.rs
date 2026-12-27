@@ -239,10 +239,10 @@ pub fn download_installer(info: &UpdateInfo) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
-/// 静默启动 Inno Setup 安装包；安装完成后安装器会自动重新启动新版程序。
+/// 以静默模式启动 Inno Setup 安装包：显示安装进度窗口但不显示向导页面、无需用户点击；安装完成后安装器会自动重新启动新版程序。
 pub fn launch_installer(path: &Path) -> Result<(), String> {
     std::process::Command::new(path)
-        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
+        .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("启动更新安装包失败：{e}"))
