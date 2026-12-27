@@ -41,8 +41,10 @@ impl DialogSize {
 /// 统一外壳的可选扩展项（默认零值，不影响普通弹窗）。
 #[derive(Default, Clone)]
 pub struct ShellOptions {
-    /// 卡片最小高度（设置中心等需要固定工作区高度的弹窗使用）。
+    /// 卡片最小高度（卡片内容自适应时的下限）。
     pub min_height: Option<f32>,
+    /// 卡片固定高度（设置中心等所有分类共用一个稳定工作区高度，内容在内部滚动）。
+    pub fixed_height: Option<f32>,
     /// 需要在整个遮罩层接管鼠标移动的交互（如设置背景透明度滑轨拖动）。
     pub on_mask_mouse_move: Option<MaskMouseMoveHandler>,
     /// 需要在整个遮罩层接管鼠标松开结束的交互（如设置背景透明度滑轨拖动）。
@@ -51,6 +53,10 @@ pub struct ShellOptions {
     pub hide_footer: bool,
     /// 主体滚动区的 ScrollHandle；提供时叠加全局统一的自绘滚动条指示器。
     pub scroll: Option<ScrollHandle>,
+    /// 紧凑标题栏：标题与副标题同一行，缩小顶部高度。
+    pub compact_header: bool,
+    /// 在标题栏右上角显示 X 关闭按钮。
+    pub header_close_x: bool,
 }
 
 /// 构造统一弹窗。
@@ -73,34 +79,106 @@ pub fn shell(
     _cx: &mut App,
 ) -> AnyElement {
     let width = size.width();
-    let header = div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .px(px(theme::SPACE_4))
-        .pt(px(theme::SPACE_4))
-        .pb(px(theme::SPACE_3))
-        .border_b_1()
-        .border_color(rgb(theme::border_soft()))
-        .child(
+    let header_close = if options.header_close_x {
+        on_close.clone().map(|close| {
+            let hover_bg = theme::red_wash();
+            let icon_color = theme::text_faint();
+            let hover_icon = theme::red();
             div()
-                .text_size(px(theme::TEXT_TITLE))
-                .line_height(px(theme::LINE_TITLE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme::text()))
-                .child(title.into()),
-        )
-        .when_some(subtitle, |el, sub| {
-            el.child(
+                .id(format!("{id}-close-x"))
+                .group(format!("{id}-close-x"))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .flex_none()
+                .cursor_pointer()
+                .on_click(move |_, window, cx| close(window, cx))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.))
+                        .rounded(px(theme::radius_ctrl()))
+                        .group_hover(format!("{id}-close-x"), move |s| s.bg(rgb(hover_bg)))
+                        .child(
+                            gpui::svg()
+                                .path(crate::assets::icon::X)
+                                .size(px(12.))
+                                .flex_none()
+                                .text_color(rgb(icon_color))
+                                .group_hover(format!("{id}-close-x"), move |s| {
+                                    s.text_color(rgb(hover_icon))
+                                }),
+                        ),
+                )
+        })
+    } else {
+        None
+    };
+    let header = if options.compact_header {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_3))
+            .h(px(44.))
+            .px(px(theme::SPACE_4))
+            .border_b_1()
+            .border_color(rgb(theme::border_soft()))
+            .child(
                 div()
-                    .truncate()
-                    .text_size(px(theme::TEXT_MICRO))
-                    .line_height(px(theme::LINE_MICRO))
-                    .text_color(rgb(theme::text_faint()))
-                    .child(sub),
+                    .flex_none()
+                    .text_size(px(16.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::text()))
+                    .child(title.into()),
             )
-        });
+            .when_some(subtitle, |el, sub| {
+                el.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(theme::TEXT_MICRO))
+                        .line_height(px(theme::LINE_MICRO))
+                        .text_color(rgb(theme::text_faint()))
+                        .child(sub),
+                )
+            })
+            .child(div().flex_1())
+            .when_some(header_close, |el, close| el.child(close))
+    } else {
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(theme::SPACE_4))
+            .pt(px(theme::SPACE_4))
+            .pb(px(theme::SPACE_3))
+            .border_b_1()
+            .border_color(rgb(theme::border_soft()))
+            .child(
+                div()
+                    .text_size(px(theme::TEXT_TITLE))
+                    .line_height(px(theme::LINE_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::text()))
+                    .child(title.into()),
+            )
+            .when_some(subtitle, |el, sub| {
+                el.child(
+                    div()
+                        .truncate()
+                        .text_size(px(theme::TEXT_MICRO))
+                        .line_height(px(theme::LINE_MICRO))
+                        .text_color(rgb(theme::text_faint()))
+                        .child(sub),
+                )
+            })
+    };
 
     let card = div()
         .id(format!("{id}-card"))
@@ -114,6 +192,7 @@ pub fn shell(
         .border_1()
         .border_color(rgb(theme::border()))
         .rounded(px(theme::radius_card()))
+        .when_some(options.fixed_height, |el, h| el.h(px(h)))
         .when_some(options.min_height, |el, min_h| el.min_h(px(min_h)))
         .shadow(theme::shadow_modal())
         .overflow_hidden()
@@ -133,7 +212,8 @@ pub fn shell(
                         .flex_col()
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .when(options.fixed_height.is_some(), |el| el.overflow_hidden())
+                        .when(options.fixed_height.is_none(), |el| el.overflow_y_scroll())
                         .when_some(options.scroll.clone(), |el, handle| {
                             el.track_scroll(&handle)
                         })

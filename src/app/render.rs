@@ -356,9 +356,9 @@ impl Render for StarsTermAiApp {
 
         // 右侧展开面板（AI 助手 / 状态监控 / 文件管理）：默认全部收起，由最右侧竖向导航切换。
         let right_panel: Option<AnyElement> = match self.right_panel {
-            Some(RightPanel::Ai) => {
-                Some(ui::ai_panel::render(self, ai_focused, eff_right, cx).into_any_element())
-            }
+            Some(RightPanel::Ai) => Some(
+                ui::ai_panel::render(self, ai_focused, eff_right, window, cx).into_any_element(),
+            ),
             Some(panel @ (RightPanel::Monitor | RightPanel::Files)) => Some(
                 ui::right_dock::render_data_panel(self, active_tab, panel, eff_right, cx)
                     .into_any_element(),
@@ -401,10 +401,20 @@ impl Render for StarsTermAiApp {
                 if this.resize_drag.is_some() {
                     this.update_panel_resize(f32::from(ev.position.x), cx);
                 }
+                if let Some((start_y, start_h)) = this.ai_input_drag {
+                    let delta = start_y - f32::from(ev.position.y);
+                    this.ai_input_height = (start_h + delta).clamp(72., 420.);
+                    cx.notify();
+                }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.end_panel_resize(cx)),
+                cx.listener(|this, _, _, cx| {
+                    if this.ai_input_drag.take().is_some() {
+                        cx.notify();
+                    }
+                    this.end_panel_resize(cx);
+                }),
             )
             .child(
                 div()
@@ -483,9 +493,6 @@ impl Render for StarsTermAiApp {
             .when(self.rename_session.is_some(), |el| {
                 el.child(ui::rename_session_dialog::render(self, cx).into_any_element())
             })
-            .when(self.confirm.is_some(), |el| {
-                el.child(ui::confirm_dialog::render(self, cx).into_any_element())
-            })
             .when(self.folder_dialog.is_some(), |el| {
                 el.child(ui::new_folder_dialog::render(self, cx).into_any_element())
             })
@@ -494,6 +501,9 @@ impl Render for StarsTermAiApp {
             })
             .when(self.settings_open, |el| {
                 el.child(ui::settings_dialog::render(self, cx).into_any_element())
+            })
+            .when(self.confirm.is_some(), |el| {
+                el.child(ui::confirm_dialog::render(self, cx).into_any_element())
             })
             .when(self.audit_dialog_open, |el| {
                 el.child(ui::audit_dialog::render(self, cx).into_any_element())

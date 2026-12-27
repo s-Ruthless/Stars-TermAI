@@ -123,6 +123,30 @@ pub struct TerminalSelection {
     pub focus_col: Option<usize>,
 }
 
+/// 等待确认是否已由 WM_CHAR/输入法接管的可打印按键。
+#[derive(Clone, Debug)]
+pub struct PendingTerminalKey {
+    pub id: u64,
+    pub conn_id: u64,
+    pub text: String,
+}
+
+/// AI 输出文本选区：记录所属会话、消息下标以及锚点/焦点在消息原文中的字节偏移。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiTextSelection {
+    pub session_id: u64,
+    pub message_idx: usize,
+    pub anchor: usize,
+    pub cursor: usize,
+}
+
+impl AiTextSelection {
+    /// 规范化后的选中字节区间（不区分拖选方向）。
+    pub fn range(&self) -> std::ops::Range<usize> {
+        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
+    }
+}
+
 /// 左侧右键菜单状态（窗口坐标 + 作用对象）。
 #[derive(Clone)]
 pub struct ContextMenuState {
@@ -142,6 +166,8 @@ pub enum ConfirmAction {
     /// 用户已确认关闭窗口（允许本次关闭并退出应用）。
     CloseWindow,
     ClearKnownHosts,
+    /// 恢复全部默认设置（含 AI 配置）。
+    ResetSettings,
     /// 删除远程条目（支持 Ctrl 多选批量删除）：(绝对路径, 名称, 是否目录)。
     DeleteRemote {
         conn_id: u64,
@@ -185,6 +211,8 @@ pub struct FolderDialogState {
     pub error: Option<String>,
     /// 非空时表示「重命名已有条目」，值是原条目名称；为空时表示新建文件夹。
     pub rename_from: Option<String>,
+    /// 为 true 时表示「新建文件」而不是「新建文件夹」。
+    pub is_file: bool,
 }
 
 /// 一次文件传输任务（界面侧重试/回写状态用）。
@@ -372,6 +400,10 @@ pub struct StarsTermAiApp {
     /// 右侧导航栏底部「设置」按钮悬停状态（用于提示气泡）。
     pub rail_settings_hover: bool,
     pub ai_input: gpui::Entity<TextInput>,
+    /// AI 输入框高度（向上拖动顶部手柄可放大，运行期状态）。
+    pub ai_input_height: f32,
+    /// AI 输入框顶部拖动状态：(按下时的鼠标 y, 按下时的高度)。
+    pub(crate) ai_input_drag: Option<(f32, f32)>,
     /// 当前 ai_input 内容对应的会话 id（用于切换会话时保存 / 回填各自草稿）。
     pub(crate) ai_input_session: u64,
     /// AI 命令执行权限（全局运行期设置，默认请求批准；重启恢复默认，不落盘）。
@@ -462,10 +494,25 @@ pub struct StarsTermAiApp {
     pub(crate) shell_events: HashMap<u64, Receiver<ShellEvent>>,
     /// 终端画布的键盘焦点（点击终端后聚焦，按键直接送入远端 PTY）
     pub terminal_focus: FocusHandle,
+    /// AI 输出文本的键盘焦点（鼠标选中后按 Ctrl+C 复制选区）
+    pub ai_output_focus: FocusHandle,
+    /// AI 输出文本选区（跨消息仅保留当前操作的一条）
+    pub ai_text_selection: Option<AiTextSelection>,
+    /// 是否正在按住左键拖选 AI 输出文本
+    pub ai_selecting: bool,
     /// 终端文本选区（拖选 / 点击行选中，供复制）
     pub term_selection: Option<TerminalSelection>,
     /// 是否正在按住左键拖选终端行
     pub term_selecting: bool,
+    /// 终端底部横向滚动条拖动状态：(按下时的鼠标 x, 按下时的横向偏移像素)
+    pub terminal_hscroll_drag: Option<(f32, f32)>,
+    /// 关闭自动换行时，记录上次已跟随光标横向滚动的 (连接 id, 光标前字符数, 当前行字符数)，
+    /// 只在输入/光标变化时自动滚动，避免打断用户手动横向拖动。
+    pub terminal_scroll_follow: Option<(u64, usize, usize)>,
+    /// 可打印按键的 WM_CHAR 兜底队列：若系统未投递 WM_CHAR，超时后直接发送按键文本。
+    pub pending_terminal_keys: Vec<PendingTerminalKey>,
+    /// 兜底按键自增 id。
+    pub next_pending_key_id: u64,
     /// 中文输入法组合中的临时文本（只显示在终端光标处，上屏后一次性写入远端）。
     pub terminal_composition: Option<String>,
     /// 终端输入区最近一次绘制边界，用于摆放 IME 候选窗。

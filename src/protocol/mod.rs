@@ -103,6 +103,9 @@ pub trait RemoteBackend: Send + Sync {
     /// 在远端创建目录。
     fn mkdir(&self, host: &Host, remote: &str) -> Result<(), ProtocolError>;
 
+    /// 在远端创建一个空文件（目标已存在时报错，不覆盖原文件）。
+    fn create_file(&self, host: &Host, remote: &str) -> Result<(), ProtocolError>;
+
     /// 删除远端文件或空目录。
     fn delete(&self, host: &Host, remote: &str, is_dir: bool) -> Result<(), ProtocolError>;
 

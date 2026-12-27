@@ -7,16 +7,19 @@ use std::time::Duration;
 
 use gpui::{
     App, Context, FontWeight, IntoElement, Window, WindowControlArea, div, prelude::*, px, rgb,
+    rgba,
 };
 
 use crate::app::StarsTermAiApp;
 use crate::assets::icon;
+use crate::config::ThemeMode;
 use crate::theme;
 use crate::ui::logo;
 
 /// 右上角三个标题栏按钮。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CaptionButton {
+    Theme,
     Min,
     Max,
     Close,
@@ -32,11 +35,19 @@ impl CaptionButton {
             CaptionButton::Close => Self::CELL_W * 0.5,
             CaptionButton::Max => Self::CELL_W * 1.5,
             CaptionButton::Min => Self::CELL_W * 2.5,
+            CaptionButton::Theme => Self::CELL_W * 3.5,
         }
     }
 
     pub fn tip(self, maximized: bool) -> &'static str {
         match self {
+            CaptionButton::Theme => {
+                if theme::is_dark() {
+                    "日间模式"
+                } else {
+                    "夜间模式"
+                }
+            }
             CaptionButton::Min => "最小化",
             CaptionButton::Max => {
                 if maximized {
@@ -106,6 +117,15 @@ pub fn render(
                         .child("智能运维终端"),
                 ),
         )
+        .child(theme_toggle_button(cx))
+        // 与「智能运维终端」左侧竖线保持完全一致：1px、14px 高、theme::border()。
+        .child(
+            div()
+                .flex_none()
+                .w(px(1.))
+                .h(px(14.))
+                .bg(rgb(theme::border())),
+        )
         .child(window_button(
             "win-min",
             icon::MINUS,
@@ -136,6 +156,65 @@ pub fn render(
         ))
 }
 
+/// 标题栏非关闭按钮（主题切换 / 最小化 / 最大化）统一的悬停填充色。
+fn caption_hover_bg() -> gpui::Rgba {
+    if theme::is_dark() {
+        rgba(0xFFFFFF3A)
+    } else {
+        rgba(0x0F172A24)
+    }
+}
+
+/// 标题栏日间/夜间主题切换按钮：当前为深色时显示太阳（切到日间），浅色时显示月亮（切到夜间）。
+fn theme_toggle_button(cx: &mut Context<StarsTermAiApp>) -> impl IntoElement {
+    let dark = theme::is_dark();
+    let icon_path = if dark { icon::SUN } else { icon::MOON };
+    let icon_color = theme::text_muted();
+    let hover_icon = theme::text();
+    let hover_bg = caption_hover_bg();
+
+    div()
+        .id("theme-toggle")
+        .group("theme-toggle")
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(CaptionButton::CELL_W))
+        .h_full()
+        .cursor_pointer()
+        .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+            this.set_caption_hover(CaptionButton::Theme, *hovered, cx);
+        }))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.clear_caption_tip(cx);
+            let next = if theme::is_dark() {
+                ThemeMode::Light
+            } else {
+                ThemeMode::Dark
+            };
+            this.change_settings(cx, |s| s.theme_mode = next);
+        }))
+        .child(
+            div()
+                .size(px(24.))
+                .rounded(px(theme::radius_ctrl()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .group_hover("theme-toggle", move |style| style.bg(hover_bg))
+                .child(
+                    gpui::svg()
+                        .path(icon_path)
+                        .size(px(14.))
+                        .flex_none()
+                        .text_color(rgb(icon_color))
+                        .group_hover("theme-toggle", move |style| {
+                            style.text_color(rgb(hover_icon))
+                        }),
+                ),
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn window_button<F>(
     id: &'static str,
@@ -149,9 +228,9 @@ where
     F: Fn(&mut Window, &mut App) + 'static,
 {
     let hover_bg = if close {
-        theme::red_wash()
+        theme::tint(theme::red_wash(), 0xFF)
     } else {
-        theme::neutral_wash()
+        caption_hover_bg()
     };
     let icon_color = theme::text_muted();
     let hover_icon = if close { theme::red() } else { theme::text() };
@@ -178,7 +257,7 @@ where
                 .flex()
                 .items_center()
                 .justify_center()
-                .group_hover(id, move |style| style.bg(rgb(hover_bg)))
+                .group_hover(id, move |style| style.bg(hover_bg))
                 .child(
                     gpui::svg()
                         .path(icon_path)

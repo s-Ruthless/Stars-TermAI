@@ -10,6 +10,31 @@ fn parses_json_reply_with_command() {
 }
 
 #[test]
+fn parses_json_reply_after_prose_and_code_fence() {
+    let content = "我先收集内存、负载和进程占用数据。\n\n```json\n{\"reply\":\"先查看内存、负载与CPU占用最高的进程。\",\"command\":\"free -h; uptime\"}\n```";
+    let reply = parse_content(content);
+    assert_eq!(reply.reply, "先查看内存、负载与CPU占用最高的进程。");
+    assert_eq!(reply.command.as_deref(), Some("free -h; uptime"));
+}
+
+#[test]
+fn parses_bare_json_embedded_in_prose_and_trailing_text() {
+    let content =
+        "我先检查磁盘。\n{\"reply\":\"查看磁盘占用\",\"command\":\"df -h\"}\n以上是下一步。";
+    let reply = parse_content(content);
+    assert_eq!(reply.reply, "查看磁盘占用");
+    assert_eq!(reply.command.as_deref(), Some("df -h"));
+}
+
+#[test]
+fn empty_json_reply_falls_back_to_leading_prose() {
+    let content = "正在检查主机状态：\n```json\n{\"reply\":\"\",\"command\":\"uptime\"}\n```";
+    let reply = parse_content(content);
+    assert_eq!(reply.reply, "正在检查主机状态：");
+    assert_eq!(reply.command.as_deref(), Some("uptime"));
+}
+
+#[test]
 fn falls_back_to_plain_text() {
     let reply = parse_content("暂时不需要执行命令");
     assert_eq!(reply.reply, "暂时不需要执行命令");

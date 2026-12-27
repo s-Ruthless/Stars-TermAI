@@ -369,21 +369,47 @@ pub enum ScrollAxis {
 /// 放在滚动容器**外侧**的 `relative` 父容器里（与滚动区同级、最后绘制），
 /// 只读取 [`gpui::ScrollHandle`] 的偏移/视口/最大偏移做指示，不接管滚动逻辑与鼠标事件。
 pub fn scroll_thumb(scroll: gpui::ScrollHandle, axis: ScrollAxis) -> impl IntoElement {
+    scroll_thumb_styled(
+        scroll,
+        axis,
+        theme::border(),
+        theme::SCROLLBAR_WIDTH,
+        theme::SCROLLBAR_RADIUS,
+    )
+}
+
+/// 更醒目的滚动滑块（终端底部横向滚动条）：加粗并使用对比更高的前景色。
+pub fn scroll_thumb_strong(scroll: gpui::ScrollHandle, axis: ScrollAxis) -> impl IntoElement {
+    scroll_thumb_styled(
+        scroll,
+        axis,
+        theme::text_faint(),
+        theme::SCROLLBAR_STRONG_WIDTH,
+        theme::SCROLLBAR_STRONG_WIDTH / 2.0,
+    )
+}
+
+fn scroll_thumb_styled(
+    scroll: gpui::ScrollHandle,
+    axis: ScrollAxis,
+    color: u32,
+    width: f32,
+    radius: f32,
+) -> impl IntoElement {
+    let thickness = width;
     let indicator = gpui::canvas(
         move |_bounds, _window, _cx| {},
         move |bounds, _, window, _cx| {
-            let (max_offset, viewport, track_len, thickness) = match axis {
+            let (max_offset, viewport, track_len) = match axis {
                 ScrollAxis::Vertical => (
                     f32::from(scroll.max_offset().y),
                     f32::from(scroll.bounds().size.height),
                     f32::from(bounds.size.height),
-                    f32::from(bounds.size.width),
                 ),
                 ScrollAxis::Horizontal => (
                     f32::from(scroll.max_offset().x),
                     f32::from(scroll.bounds().size.width),
                     f32::from(bounds.size.width),
-                    f32::from(bounds.size.height),
                 ),
             };
             if max_offset <= 0.5 || viewport <= 1. || track_len <= 1. {
@@ -411,8 +437,8 @@ pub fn scroll_thumb(scroll: gpui::ScrollHandle, axis: ScrollAxis) -> impl IntoEl
                 ScrollAxis::Vertical => gpui::size(px(thickness), px(thumb_len)),
                 ScrollAxis::Horizontal => gpui::size(px(thumb_len), px(thickness)),
             };
-            let quad = gpui::fill(gpui::Bounds::new(origin, size), rgb(theme::border()))
-                .corner_radii(gpui::Corners::all(px(theme::SCROLLBAR_RADIUS)));
+            let quad = gpui::fill(gpui::Bounds::new(origin, size), rgb(color))
+                .corner_radii(gpui::Corners::all(px(radius)));
             window.paint_quad(quad);
         },
     );
@@ -422,14 +448,14 @@ pub fn scroll_thumb(scroll: gpui::ScrollHandle, axis: ScrollAxis) -> impl IntoEl
             .top(px(theme::SCROLLBAR_INSET))
             .bottom(px(theme::SCROLLBAR_INSET))
             .right(px(theme::SCROLLBAR_INSET))
-            .w(px(theme::SCROLLBAR_WIDTH))
+            .w(px(width))
             .child(indicator),
         ScrollAxis::Horizontal => div()
             .absolute()
             .left(px(theme::SCROLLBAR_INSET))
             .right(px(theme::SCROLLBAR_INSET))
             .bottom(px(theme::SCROLLBAR_INSET))
-            .h(px(theme::SCROLLBAR_WIDTH))
+            .h(px(width))
             .child(indicator),
     }
 }

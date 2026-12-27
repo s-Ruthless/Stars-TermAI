@@ -13,7 +13,9 @@ use gpui::{
 use crate::app::StarsTermAiApp;
 use crate::assets::icon;
 use crate::config::{AccentColor, DateTimeFormat, ThemeMode};
+use crate::model::AiApprovalMode;
 use crate::theme;
+use crate::ui::text_input::field_shell;
 use crate::ui::widgets::{self, Tone};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -21,16 +23,18 @@ pub enum SettingsTab {
     General,
     Appearance,
     Terminal,
+    Ai,
     System,
     Shortcuts,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 6] = [
+    pub const ALL: [SettingsTab; 7] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Terminal,
+        SettingsTab::Ai,
         SettingsTab::System,
         SettingsTab::Shortcuts,
         SettingsTab::About,
@@ -41,6 +45,7 @@ impl SettingsTab {
             SettingsTab::General => "通用",
             SettingsTab::Appearance => "外观",
             SettingsTab::Terminal => "终端",
+            SettingsTab::Ai => "AI 助手",
             SettingsTab::System => "系统",
             SettingsTab::Shortcuts => "快捷键",
             SettingsTab::About => "关于",
@@ -52,6 +57,7 @@ impl SettingsTab {
             SettingsTab::General => "启动行为、关闭确认与界面语言等基础偏好",
             SettingsTab::Appearance => "主题模式与强调色等视觉样式",
             SettingsTab::Terminal => "终端字体、光标与复制粘贴交互",
+            SettingsTab::Ai => "模型接口配置与命令执行默认权限",
             SettingsTab::System => "状态监控刷新、连接超时、背景图与本地数据选项",
             SettingsTab::Shortcuts => "全局与终端快捷键速查（只读）",
             SettingsTab::About => "版本信息与运行环境",
@@ -103,7 +109,7 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
         .flex()
         .flex_col()
         .flex_1()
-        .min_h(px(500.))
+        .min_h(px(0.))
         .child(card_probe)
         // 点内容区空白处或其它控件：先收起已展开的下拉；同时拦住冒泡。
         .on_mouse_down(
@@ -121,7 +127,7 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
                 .child(sidebar(active, cx))
                 .child(content(app, active, cx)),
         )
-        .child(footer(cx))
+        .child(footer())
         // 下拉浮层最后绘制（位于弹窗内容上方），不占布局高度。
         .when_some(dropdown, |el, panel| el.child(panel))
         .into_any_element();
@@ -165,11 +171,14 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
         Some(on_close),
         None,
         crate::ui::dialog::ShellOptions {
-            min_height: Some(560.),
+            min_height: None,
+            fixed_height: Some(660.),
             on_mask_mouse_move: Some(on_mask_mouse_move),
             on_mask_mouse_up: Some(on_mask_mouse_up),
             hide_footer: true,
             scroll: None,
+            compact_header: true,
+            header_close_x: true,
         },
         cx,
     )
@@ -244,7 +253,7 @@ fn sidebar(active: SettingsTab, cx: &mut Context<StarsTermAiApp>) -> AnyElement 
             Tone::Neutral,
             true,
             true,
-            cx.listener(|this, _, _, cx| this.reset_settings_to_defaults(cx)),
+            cx.listener(|this, _, _, cx| this.request_reset_settings(cx)),
         ))
         .into_any_element()
 }
@@ -258,6 +267,7 @@ fn content(
         SettingsTab::General => general_tab(app, cx),
         SettingsTab::Appearance => appearance_tab(app, cx),
         SettingsTab::Terminal => terminal_tab(app, cx),
+        SettingsTab::Ai => ai_tab(app, cx),
         SettingsTab::System => system_tab(app, cx),
         SettingsTab::Shortcuts => shortcuts_tab(),
         SettingsTab::About => about_tab(app, cx),
@@ -312,7 +322,7 @@ fn content(
         .into_any_element()
 }
 
-fn footer(cx: &mut Context<StarsTermAiApp>) -> AnyElement {
+fn footer() -> AnyElement {
     div()
         .w_full()
         .flex_none()
@@ -337,14 +347,6 @@ fn footer(cx: &mut Context<StarsTermAiApp>) -> AnyElement {
                 .text_color(rgb(theme::text_faint()))
                 .child("更改立即生效并自动保存到本地配置"),
         )
-        .child(div().flex_1())
-        .child(widgets::button(
-            "settings-close",
-            "关闭",
-            Tone::Neutral,
-            false,
-            cx.listener(|this, _, _, cx| this.close_settings_dialog(cx)),
-        ))
         .into_any_element()
 }
 
@@ -674,6 +676,163 @@ fn terminal_tab(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> Vec<A
                     ),
                 ),
             ],
+        ),
+    ]
+}
+
+fn ai_field_row(
+    id: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    focus: &gpui::FocusHandle,
+    input: gpui::Entity<crate::ui::text_input::TextInput>,
+    invalid: bool,
+) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .px(px(theme::SPACE_4))
+        .py(px(theme::SPACE_3))
+        .child(
+            div()
+                .text_size(px(theme::TEXT_BODY))
+                .line_height(px(theme::LINE_BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(theme::text()))
+                .child(label),
+        )
+        .child(
+            div()
+                .text_size(px(theme::TEXT_MICRO))
+                .line_height(px(theme::LINE_MICRO))
+                .text_color(rgb(theme::text_faint()))
+                .child(hint),
+        )
+        .child(field_shell(id, focus, invalid).child(input))
+        .into_any_element()
+}
+
+fn ai_tab(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> Vec<AnyElement> {
+    let endpoint_focus = app.ai_endpoint_input.read(cx).handle();
+    let model_focus = app.ai_model_input.read(cx).handle();
+    let key_focus = app.ai_key_input.read(cx).handle();
+    let error = app.ai_settings_error.clone();
+    let test_status = app.ai_test_status.clone();
+    let testing = app.ai_testing;
+    let invalid = error.is_some();
+    let default_mode = app.settings.ai_default_approval;
+    let mode_idx = AiApprovalMode::ALL
+        .iter()
+        .position(|m| *m == default_mode)
+        .unwrap_or(0);
+
+    let mut action_row = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .px(px(theme::SPACE_4))
+        .py(px(theme::SPACE_3))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_2))
+                .child(widgets::button(
+                    "settings-ai-test",
+                    if testing {
+                        "测试中…"
+                    } else {
+                        "测试连接"
+                    },
+                    Tone::Neutral,
+                    !testing,
+                    cx.listener(|this, _, _, cx| this.test_ai_settings(cx)),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(theme::TEXT_MICRO))
+                        .line_height(px(theme::LINE_MICRO))
+                        .text_color(rgb(theme::text_faint()))
+                        .child("修改后立即生效并自动保存"),
+                ),
+        );
+    if let Some(msg) = error {
+        action_row = action_row.child(
+            div()
+                .w_full()
+                .text_size(px(theme::TEXT_MICRO))
+                .line_height(px(theme::LINE_MICRO))
+                .text_color(rgb(theme::red()))
+                .child(msg),
+        );
+    } else if let Some((ok, msg)) = test_status {
+        let color = if ok { theme::accent() } else { theme::red() };
+        action_row = action_row.child(
+            div()
+                .w_full()
+                .text_size(px(theme::TEXT_MICRO))
+                .line_height(px(theme::LINE_MICRO))
+                .text_color(rgb(color))
+                .child(msg),
+        );
+    }
+
+    vec![
+        group(
+            "模型接口",
+            vec![
+                ai_field_row(
+                    "settings-ai-endpoint",
+                    "接口地址",
+                    "OpenAI 兼容 API 地址，例如 https://api.example.com/v1",
+                    &endpoint_focus,
+                    app.ai_endpoint_input.clone(),
+                    invalid,
+                ),
+                ai_field_row(
+                    "settings-ai-model",
+                    "模型名称",
+                    "填写服务端要求的 model 名称",
+                    &model_focus,
+                    app.ai_model_input.clone(),
+                    invalid,
+                ),
+                ai_field_row(
+                    "settings-ai-key",
+                    "API Key",
+                    "仅保存在本机配置中（DPAPI 加密），不会随界面展示泄露",
+                    &key_focus,
+                    app.ai_key_input.clone(),
+                    false,
+                ),
+                action_row.into_any_element(),
+            ],
+        ),
+        group(
+            "命令执行权限",
+            vec![row(
+                "默认权限",
+                "启动时应用的默认模式；此处修改会立即同步到当前 AI 助手",
+                segmented(
+                    "set-ai-default-approval",
+                    &AiApprovalMode::ALL.map(|m| m.label()),
+                    mode_idx,
+                    cx,
+                    |this, idx, cx| {
+                        let Some(mode) = AiApprovalMode::ALL.get(idx).copied() else {
+                            return;
+                        };
+                        this.ai_approval = mode;
+                        this.change_settings(cx, |s| s.ai_default_approval = mode);
+                    },
+                ),
+            )],
         ),
     ]
 }
@@ -1423,6 +1582,8 @@ fn dropdown_menu(
     let (top, left, width) = geometry;
     let panel = div()
         .id(id_prefix)
+        // 浮层遮挡下层设置内容：滚轮只滚动下拉列表，不会同时带动背后的设置页导致界面抖动。
+        .occlude()
         .absolute()
         .top(px(top))
         .left(px(left))

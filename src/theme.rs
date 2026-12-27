@@ -44,6 +44,8 @@ pub const ICON_LG: f32 = 16.;
 
 /// 全局滚动条令牌：轨道透明，仅绘制细圆角滑块（颜色取 `border()`）。
 pub const SCROLLBAR_WIDTH: f32 = 8.;
+/// 高对比强调场景（终端底部横向滚动条）使用的更明显宽度。
+pub const SCROLLBAR_STRONG_WIDTH: f32 = 7.;
 pub const SCROLLBAR_RADIUS: f32 = 4.;
 pub const SCROLLBAR_MIN_THUMB: f32 = 24.;
 /// 滑块与滚动区边缘的留白。
@@ -218,7 +220,6 @@ struct Palette {
     search_hit_active: u32,
     red_wash: u32,
     neutral_wash: u32,
-    folder_yellow: u32,
     dot_idle: u32,
     term_bg: u32,
     term_text: u32,
@@ -432,18 +433,6 @@ pub fn term_background_mask() -> Rgba {
     rgba((0x0B1220 << 8) | alpha)
 }
 
-/// 终端内悬浮控件（如“自动换行”开关）底色：无背景图时实底 term_bg；
-/// 启用背景图时与终端遮罩一样按系统背景透明度降低不透明度，避免出现不透明黑块。
-pub fn term_control_bg() -> Rgba {
-    let rt = runtime();
-    if rt.app_background {
-        let alpha = ((100 - rt.app_bg_transparency as u32) * 0xCC / 100).min(255);
-        rgba((rt.palette.term_bg << 8) | alpha)
-    } else {
-        rgb(rt.palette.term_bg)
-    }
-}
-
 fn mix(a: u32, b: u32, t: f32) -> u32 {
     let channel = |shift: u32| -> u32 {
         let av = ((a >> shift) & 0xFF) as f32;
@@ -516,7 +505,6 @@ fn build_palette(dark: bool, accent_color: AccentColor) -> Palette {
             search_hit_active: 0x6B5A24,
             red_wash: 0x3D1C20,
             neutral_wash: 0x242A34,
-            folder_yellow: 0xEAB308,
             dot_idle: 0x4B5563,
             term_bg: 0x16181D,
             term_text: 0xE6E8EB,
@@ -556,7 +544,6 @@ fn build_palette(dark: bool, accent_color: AccentColor) -> Palette {
             search_hit_active: 0xFFE08A,
             red_wash: 0xFEE2E2,
             neutral_wash: 0xF0F1F4,
-            folder_yellow: 0xEAB308,
             dot_idle: 0xCBD2DC,
             term_bg: 0x1E1F22,
             term_text: 0xE6E8EB,
@@ -699,7 +686,6 @@ color_getters!(
     red,
     red_wash,
     neutral_wash,
-    folder_yellow,
     dot_idle,
     term_bg,
     term_text,

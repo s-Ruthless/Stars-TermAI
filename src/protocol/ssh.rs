@@ -1348,6 +1348,24 @@ impl RemoteBackend for SshBackend {
         })
     }
 
+    fn create_file(&self, host: &Host, remote: &str) -> Result<(), ProtocolError> {
+        let remote = remote.to_string();
+        with_sftp(host, LIST_TIMEOUT, move |sftp| {
+            let remote = remote.clone();
+            Box::pin(async move {
+                let file = sftp
+                    .open_with_flags(
+                        remote.as_str(),
+                        OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE,
+                    )
+                    .await
+                    .map_err(|e| io(format!("创建远程文件失败：{e}")))?;
+                drop(file);
+                Ok(())
+            })
+        })
+    }
+
     fn delete(&self, host: &Host, remote: &str, is_dir: bool) -> Result<(), ProtocolError> {
         let remote = remote.to_string();
         with_sftp(host, LIST_TIMEOUT, move |sftp| {

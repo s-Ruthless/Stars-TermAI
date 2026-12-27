@@ -366,6 +366,10 @@ impl StarsTermAiApp {
     pub fn select_session(&mut self, session_id: u64, cx: &mut Context<Self>) {
         if self.sessions.iter().any(|s| s.id == session_id) {
             self.active_session = session_id;
+            self.ai_text_selection = None;
+            self.ai_selecting = false;
+            self.terminal_hscroll_drag = None;
+            self.terminal_scroll_follow = None;
             self.status = "就绪".to_string();
             self.terminal_scroll.scroll_to_bottom();
             self.ensure_active_tab_visible(cx);
@@ -1108,6 +1112,38 @@ impl StarsTermAiApp {
 
     /// 终端画布的按键：把按键翻译成终端字节序列发送给远端 PTY。
     /// 有选区时 Ctrl+C（以及始终的 Ctrl+Shift+C）优先复制；Ctrl+Shift+A 全选。
+    /// 英文/可打印按键兜底：正常由 Windows WM_CHAR 写入终端；若系统未投递 WM_CHAR，
+    /// 30ms 后直接发送该按键文本，避免英文输入无响应（输入法组合到来时会取消兜底）。
+    fn queue_pending_terminal_text(&mut self, conn_id: u64, text: String, cx: &mut Context<Self>) {
+        let id = self.next_pending_key_id;
+        self.next_pending_key_id = self.next_pending_key_id.wrapping_add(1).max(1);
+        self.pending_terminal_keys
+            .push(PendingTerminalKey { id, conn_id, text });
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(30))
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                let Some(pos) = this.pending_terminal_keys.iter().position(|p| p.id == id) else {
+                    return;
+                };
+                let item = this.pending_terminal_keys.remove(pos);
+                if this
+                    .find_conn(item.conn_id)
+                    .is_some_and(|c| c.state == ConnState::Connected)
+                    && let Some(shell) = this.shells.get(&item.conn_id)
+                {
+                    shell.send(item.text.as_bytes());
+                    this.cursor_blink_on = true;
+                    this.last_cursor_blink_tick = Instant::now();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn on_terminal_key(
         &mut self,
         event: &KeyDownEvent,
@@ -1240,6 +1276,18 @@ impl StarsTermAiApp {
         // 可打印字符统一走 EntityInputHandler（Windows WM_CHAR）：普通英文与输入法上屏不会重复发送，
         // 控制键 / 方向键 / 功能键仍在这里翻译成终端字节序列。
         if !ctrl && !ks.modifiers.alt && (key.len() == 1 || key == "space") && key != "escape" {
+            let text = ks.key_char.clone().filter(|s| !s.is_empty()).or_else(|| {
+                if key == "space" {
+                    Some(" ".to_string())
+                } else if key.chars().count() == 1 {
+                    Some(key.clone())
+                } else {
+                    None
+                }
+            });
+            if let Some(text) = text {
+                self.queue_pending_terminal_text(conn_id, text, cx);
+            }
             cx.stop_propagation();
             return;
         }
@@ -1412,6 +1460,7 @@ impl gpui::EntityInputHandler for StarsTermAiApp {
 
     fn unmark_text(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
         self.terminal_composition = None;
+        self.pending_terminal_keys.clear();
         window.notify_text_input_changed(&self.terminal_focus);
         cx.notify();
     }
@@ -1425,6 +1474,14 @@ impl gpui::EntityInputHandler for StarsTermAiApp {
     ) {
         // 上屏：把整串文本一次性写入当前活动终端；组合期间不写入。
         self.terminal_composition = None;
+        if !text.is_empty()
+            && let Some(pos) = self
+                .pending_terminal_keys
+                .iter()
+                .position(|p| p.text == text)
+        {
+            self.pending_terminal_keys.remove(pos);
+        }
         if !text.is_empty()
             && let Some(conn) = self.active_conn()
             && conn.state == ConnState::Connected
@@ -1451,6 +1508,8 @@ impl gpui::EntityInputHandler for StarsTermAiApp {
         } else {
             Some(new_text.to_string())
         };
+        // 输入法开始组合后，可打印按键由输入法接管，取消 WM_CHAR 兜底。
+        self.pending_terminal_keys.clear();
         window.notify_text_input_changed(&self.terminal_focus);
         cx.notify();
     }

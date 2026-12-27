@@ -247,40 +247,102 @@ pub fn chat_request_body(model: &str, history: &[(String, String)]) -> serde_jso
     })
 }
 
-/// 解析模型返回的 content：优先按约定的 JSON 解析，失败时把原文当成说明文本。
+/// 尝试把一段文本解析为约定的 `{"reply": ..., "command": ...}` 对象。
+/// `prefix` 是同一回复中位于 JSON 之前的说明文字：当 JSON 的 reply 为空时用作兜底说明。
+fn parse_reply_object(text: &str, prefix: &str) -> Option<AiReply> {
+    let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(text.trim())
+    else {
+        return None;
+    };
+    let reply = obj
+        .get("reply")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let command = obj
+        .get("command")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if !reply.is_empty() || command.is_some() {
+        return Some(AiReply {
+            reply: if reply.is_empty() {
+                if prefix.is_empty() {
+                    "已生成一条待确认命令。".to_string()
+                } else {
+                    prefix.to_string()
+                }
+            } else {
+                reply
+            },
+            command,
+        });
+    }
+    None
+}
+
+/// 去掉代码块围栏的语言标记（如 `json` / `JSON`）后返回块内文本。
+fn strip_fence_language(block: &str) -> &str {
+    let trimmed = block.trim_start();
+    let head_end = trimmed
+        .find(|c: char| c.is_whitespace() || c == '{')
+        .unwrap_or(trimmed.len());
+    let head = &trimmed[..head_end];
+    if head.eq_ignore_ascii_case("json") || head.eq_ignore_ascii_case("jsonc") {
+        trimmed[head_end..].trim_start_matches(['\r', '\n']).trim()
+    } else {
+        trimmed.trim()
+    }
+}
+
+/// 解析模型返回的 content：
+/// 1. 整段就是 JSON / 单个 json 代码块；
+/// 2. 说明文字后跟 json 代码块（部分模型会先输出一句话再给约定 JSON）；
+/// 3. 说明文字中直接嵌入 JSON 对象（前后可能还有文字）。
+///
+/// 都失败时才把原文当成普通说明文本。
 pub fn parse_content(content: &str) -> AiReply {
     let trimmed = content.trim();
-    let stripped = if let Some(rest) = trimmed.strip_prefix("```json") {
-        rest.trim().trim_end_matches("```").trim()
-    } else if let Some(rest) = trimmed.strip_prefix("```") {
-        rest.trim().trim_end_matches("```").trim()
+    // 1. 整段被代码围栏包裹或整段就是 JSON。
+    let whole = if let Some(rest) = trimmed.strip_prefix("```") {
+        strip_fence_language(rest).trim_end_matches("```").trim()
     } else {
         trimmed
     };
-    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(stripped)
-    {
-        let reply = obj
-            .get("reply")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let command = obj
-            .get("command")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        if !reply.is_empty() || command.is_some() {
-            return AiReply {
-                reply: if reply.is_empty() {
-                    "已生成一条待确认命令。".to_string()
-                } else {
-                    reply
-                },
-                command,
-            };
+    if let Some(reply) = parse_reply_object(whole, "") {
+        return reply;
+    }
+
+    // 2. 在回复中查找任意代码块，块内为约定 JSON（其前的说明文字作为兜底）。
+    let mut search_from = 0usize;
+    while let Some(rel) = trimmed[search_from..].find("```") {
+        let fence_start = search_from + rel;
+        let after_fence = &trimmed[fence_start + 3..];
+        let Some(end_rel) = after_fence.find("```") else {
+            break;
+        };
+        let block = &after_fence[..end_rel];
+        let prefix = trimmed[..fence_start].trim();
+        if let Some(reply) = parse_reply_object(strip_fence_language(block), prefix) {
+            return reply;
+        }
+        search_from = fence_start + 3 + end_rel + 3;
+    }
+
+    // 3. 裸 JSON 对象嵌入说明文字：逐个 '{' 起点尝试流式解析，忽略其后的多余文字。
+    for (idx, _) in trimmed.match_indices('{') {
+        let mut stream =
+            serde_json::Deserializer::from_str(&trimmed[idx..]).into_iter::<serde_json::Value>();
+        if let Some(Ok(serde_json::Value::Object(_))) = stream.next() {
+            let prefix = trimmed[..idx].trim();
+            let end = stream.byte_offset().min(trimmed.len() - idx);
+            if let Some(reply) = parse_reply_object(&trimmed[idx..idx + end], prefix) {
+                return reply;
+            }
         }
     }
+
     AiReply {
         reply: content.trim().to_string(),
         command: None,

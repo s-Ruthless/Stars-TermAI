@@ -858,6 +858,7 @@ impl StarsTermAiApp {
                 self.allow_close = true;
                 cx.quit();
             }
+            ConfirmAction::ResetSettings => self.reset_settings_to_defaults(cx),
             ConfirmAction::ClearKnownHosts => match ssh::clear_known_hosts() {
                 Ok(count) if count > 0 => {
                     self.status =
@@ -1162,6 +1163,7 @@ impl StarsTermAiApp {
         self.context_menu = None;
         self.ai_approval_menu_open = false;
         self.ai_settings_open = false;
+        self.prefill_ai_settings_inputs(cx);
         self.settings_dropdown = None;
         self.settings_open = true;
         cx.notify();
@@ -1182,6 +1184,8 @@ impl StarsTermAiApp {
         if self.settings_tab != tab || self.settings_dropdown.is_some() {
             self.settings_tab = tab;
             self.settings_dropdown = None;
+            self.settings_content_scroll
+                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
             cx.notify();
         }
     }
@@ -1204,13 +1208,41 @@ impl StarsTermAiApp {
         }
     }
 
-    /// 把全部通用设置恢复为默认值（不影响主机、AI 配置，也不改变当前面板布局与已展开的侧边面板）。
+    /// 恢复默认设置前的二次确认。
+    pub fn request_reset_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_dropdown = None;
+        self.confirm = Some(ConfirmState {
+            title: "恢复默认设置".to_string(),
+            message: "将把全部通用设置以及 AI 模型配置（接口地址、模型名称、API Key）恢复为默认状态，此操作不可撤销，确认继续？".to_string(),
+            confirm_label: "恢复默认",
+            action: ConfirmAction::ResetSettings,
+        });
+        cx.notify();
+    }
+
+    /// 把全部设置恢复为默认值（含 AI 配置，但不影响主机、会话及当前面板布局）。
     pub fn reset_settings_to_defaults(&mut self, cx: &mut Context<Self>) {
         self.settings_dropdown = None;
         self.cursor_blink_on = true;
         self.last_cursor_blink_tick = Instant::now();
         let defaults = Settings::default();
+        self.ai_approval = defaults.ai_default_approval;
+        // 清空 AI 模型配置与表单
+        self.ai = crate::config::AiConfig::default();
+        self.ai_endpoint_input
+            .update(cx, |i, cx| i.set_text_silent("", cx));
+        self.ai_model_input
+            .update(cx, |i, cx| i.set_text_silent("", cx));
+        self.ai_key_input
+            .update(cx, |i, cx| i.set_text_silent("", cx));
+        self.ai_settings_open = false;
+        self.ai_settings_error = None;
+        self.ai_testing = false;
+        self.ai_test_status = None;
+        self.ai_test_seq = self.ai_test_seq.wrapping_add(1);
         self.change_settings(cx, |s| *s = defaults);
+        self.persist();
+        self.status = "已恢复默认设置".to_string();
         cx.notify();
     }
 

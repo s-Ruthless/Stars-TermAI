@@ -5,7 +5,7 @@
 
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, MouseButton, MouseDownEvent, div, prelude::*, px,
-    rgb,
+    rgb, rgba,
 };
 
 use crate::app::StarsTermAiApp;
@@ -585,15 +585,15 @@ fn file_pane(
                                 this.new_folder_hint(false, window, cx)
                             }),
                         ))
-                        .child(header_text_button(
+                        .child(header_button(
                             ("file-upload", tab_id),
-                            "上传",
+                            icon::ARROW_UP,
                             connected,
                             cx.listener(move |this, _, _, cx| this.pick_upload_files(cx)),
                         ))
-                        .child(header_text_button(
+                        .child(header_button(
                             ("file-download", tab_id),
-                            "下载",
+                            icon::ARROW_DOWN,
                             connected && !pane.selected.is_empty(),
                             cx.listener(move |this, _, _, cx| {
                                 this.transfer(TransferDirection::Download, cx)
@@ -668,6 +668,15 @@ fn file_pane(
 }
 
 /// 文件面板标题栏小图标按钮：带可见的悬停底色；不可用时置灰且不响应悬停/点击。
+/// 远程文件面板顶部功能按钮的悬停填充：与窗口最小化/最大化按钮一致。
+fn toolbar_hover_bg() -> gpui::Rgba {
+    if theme::is_dark() {
+        rgba(0xFFFFFF3A)
+    } else {
+        rgba(0x0F172A24)
+    }
+}
+
 fn header_button<F>(
     id: impl Into<gpui::ElementId>,
     path: &'static str,
@@ -688,7 +697,7 @@ where
     if enabled {
         button = button
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(theme::accent_wash())))
+            .hover(|s| s.bg(toolbar_hover_bg()))
             .on_click(on_click);
     } else {
         button = button.cursor_default();
@@ -704,40 +713,6 @@ where
     ))
 }
 
-/// 标题栏文字小按钮（上传 / 下载）：未选中或未连接时置灰且不响应点击。
-fn header_text_button<F>(
-    id: impl Into<gpui::ElementId>,
-    label: &'static str,
-    enabled: bool,
-    on_click: F,
-) -> impl IntoElement
-where
-    F: Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-{
-    let mut button = div()
-        .id(id)
-        .flex_none()
-        .px(px(theme::SPACE_1))
-        .py(px(theme::SPACE_1))
-        .rounded(px(theme::radius_micro()))
-        .text_size(px(theme::TEXT_MICRO))
-        .line_height(px(theme::LINE_MICRO))
-        .child(label);
-    if enabled {
-        button = button
-            .cursor_pointer()
-            .text_color(rgb(theme::text_muted()))
-            .hover(|s| {
-                s.bg(rgb(theme::accent_wash()))
-                    .text_color(rgb(theme::text()))
-            })
-            .on_click(on_click);
-    } else {
-        button = button.cursor_default().text_color(rgb(theme::dot_idle()));
-    }
-    button
-}
-
 fn file_row(
     tab_id: u64,
     idx: usize,
@@ -746,7 +721,7 @@ fn file_row(
     cx: &mut Context<StarsTermAiApp>,
 ) -> AnyElement {
     let (glyph, glyph_color) = if entry.is_dir {
-        (icon::FOLDER, theme::orange())
+        (icon::FOLDER, theme::accent())
     } else {
         (icon::FILE_TEXT, theme::text_faint())
     };

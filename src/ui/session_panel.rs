@@ -199,8 +199,8 @@ fn group_block(
     } else {
         icon::CHEVRON_DOWN
     };
-    // 分组图标：服务器堆叠（与右侧「文件管理」的文件夹图标区分），统一暖黄色
-    let group_color = theme::folder_yellow();
+    // 分组图标：服务器堆叠（与右侧「文件管理」的文件夹图标区分），统一使用主题色
+    let group_color = theme::accent();
 
     div()
         .flex()

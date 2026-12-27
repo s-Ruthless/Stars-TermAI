@@ -3,6 +3,8 @@
 
 use std::collections::HashSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::ai::RiskLevel;
 use crate::protocol::vte::TerminalBuffer;
 
@@ -310,8 +312,9 @@ pub enum ChatRole {
 /// AI 命令执行权限：
 /// - `RequestApproval`（默认）：AI 给出的命令先展示为待确认卡片，用户点「确认执行」才运行；
 /// - `FullAccess`：AI 给出的命令自动允许并执行，仍写入审计日志。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum AiApprovalMode {
+    #[default]
     RequestApproval,
     FullAccess,
 }

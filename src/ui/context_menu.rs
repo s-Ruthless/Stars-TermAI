@@ -298,7 +298,29 @@ pub fn render(
             let is_dir = entry.is_dir;
             let is_connected = conn.state == ConnState::Connected;
             let mut rows: Vec<AnyElement> = Vec::new();
-            // 有文件行填满列表、没有空白区域可右键时，也能从条目右键菜单上传文件。
+            // 列表被文件行填满、没有空白区域时，新建 / 上传等目录操作同样从条目右键菜单进入。
+            rows.push(
+                menu_item_enabled(
+                    "ctx-file-new-file",
+                    "新建文件…",
+                    is_connected,
+                    false,
+                    cx.listener(|this, _, window, cx| this.new_file_hint(window, cx)),
+                )
+                .into_any_element(),
+            );
+            rows.push(
+                menu_item_enabled(
+                    "ctx-file-new-folder",
+                    "新建文件夹…",
+                    is_connected,
+                    false,
+                    cx.listener(|this, _, window, cx| {
+                        this.new_folder_hint(false, window, cx)
+                    }),
+                )
+                .into_any_element(),
+            );
             rows.push(
                 menu_item_enabled(
                     "ctx-file-upload",
@@ -368,7 +390,34 @@ pub fn render(
                 )
                 .into_any_element(),
             );
-            let est_h = (rows.len() as f32 - 2.0) * 32.0 + 2.0 * 9.0 + 10.0;
+            rows.push(separator().into_any_element());
+            rows.push(
+                menu_item_enabled(
+                    "ctx-file-refresh",
+                    "刷新目录",
+                    is_connected,
+                    false,
+                    cx.listener(move |this, _, _, cx| {
+                        this.context_menu = None;
+                        this.refresh_files_for(cid, false, cx);
+                    }),
+                )
+                .into_any_element(),
+            );
+            rows.push(
+                menu_item_enabled(
+                    "ctx-file-up",
+                    "返回上级目录",
+                    is_connected,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.context_menu = None;
+                        this.file_back(false, cx);
+                    }),
+                )
+                .into_any_element(),
+            );
+            let est_h = rows.len() as f32 * 32.0 + 10.0;
             (rows, est_h)
         }
         MenuTarget::RemoteBlank { conn_id } => {
@@ -384,6 +433,24 @@ pub fn render(
             let is_connected = conn.state == ConnState::Connected;
             let rows: Vec<AnyElement> = vec![
                 menu_item_enabled(
+                    "ctx-blank-new-file",
+                    "新建文件…",
+                    is_connected,
+                    false,
+                    cx.listener(|this, _, window, cx| this.new_file_hint(window, cx)),
+                )
+                .into_any_element(),
+                menu_item_enabled(
+                    "ctx-blank-new-folder",
+                    "新建文件夹…",
+                    is_connected,
+                    false,
+                    cx.listener(|this, _, window, cx| {
+                        this.new_folder_hint(false, window, cx)
+                    }),
+                )
+                .into_any_element(),
+                menu_item_enabled(
                     "ctx-file-upload",
                     "上传文件…",
                     is_connected,
@@ -394,8 +461,31 @@ pub fn render(
                     }),
                 )
                 .into_any_element(),
+                separator().into_any_element(),
+                menu_item_enabled(
+                    "ctx-blank-refresh",
+                    "刷新目录",
+                    is_connected,
+                    false,
+                    cx.listener(move |this, _, _, cx| {
+                        this.context_menu = None;
+                        this.refresh_files_for(cid, false, cx);
+                    }),
+                )
+                .into_any_element(),
+                menu_item_enabled(
+                    "ctx-blank-up",
+                    "返回上级目录",
+                    is_connected,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.context_menu = None;
+                        this.file_back(false, cx);
+                    }),
+                )
+                .into_any_element(),
             ];
-            let est_h = rows.len() as f32 * 32.0 + 10.0;
+            let est_h = (rows.len() as f32 - 1.0) * 32.0 + 10.0;
             (rows, est_h)
         }
     };
@@ -403,7 +493,7 @@ pub fn render(
     let viewport = window.viewport_size();
     // 文件管理右键菜单文案较短，使用更紧凑的宽度；其他菜单保持 192px。
     let w = match &menu.target {
-        MenuTarget::RemoteFile { .. } | MenuTarget::RemoteBlank { .. } => 156.0_f32,
+        MenuTarget::RemoteFile { .. } | MenuTarget::RemoteBlank { .. } => 128.0_f32,
         _ => 192.0_f32,
     };
     let max_x = (f32::from(viewport.width) - w - 8.0).max(8.0);

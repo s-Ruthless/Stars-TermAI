@@ -213,6 +213,9 @@ pub struct Settings {
     pub ssh_timeout_secs: u64,
     /// AI 命令执行超时（秒），范围 5–600。
     pub command_timeout_secs: u64,
+    /// AI 命令执行的默认权限模式（启动时应用到 AI 助手）。
+    #[serde(default)]
+    pub ai_default_approval: crate::model::AiApprovalMode,
     pub audit_limit: usize,
     pub auto_check_update: bool,
     /// 整个软件窗口的自定义背景图（本地绝对路径；空字符串表示默认纯色背景）。
@@ -251,6 +254,7 @@ impl Default for Settings {
             monitor_interval_secs: 2,
             ssh_timeout_secs: 10,
             command_timeout_secs: 30,
+            ai_default_approval: crate::model::AiApprovalMode::RequestApproval,
             audit_limit: 500,
             auto_check_update: crate::update::is_configured(),
             app_background_image: String::new(),

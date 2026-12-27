@@ -7,6 +7,8 @@ use gpui::{AssetSource, Result, SharedString};
 /// 图标路径常量（相对 `assets/`）。
 pub mod icon {
     pub const X: &str = "icons/x.svg";
+    pub const SUN: &str = "icons/sun.svg";
+    pub const MOON: &str = "icons/moon.svg";
     pub const MINUS: &str = "icons/minus.svg";
     pub const SQUARE: &str = "icons/square.svg";
     pub const RESTORE: &str = "icons/restore.svg";
@@ -18,6 +20,8 @@ pub mod icon {
     pub const FILE_TEXT: &str = "icons/file-text.svg";
     pub const ARROW_RIGHT: &str = "icons/arrow-right.svg";
     pub const ARROW_LEFT: &str = "icons/arrow-left.svg";
+    pub const ARROW_UP: &str = "icons/arrow-up.svg";
+    pub const ARROW_DOWN: &str = "icons/arrow-down.svg";
     pub const REFRESH: &str = "icons/refresh.svg";
     pub const SEARCH: &str = "icons/search.svg";
     pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
@@ -41,6 +45,8 @@ pub mod icon {
 
 const FILES: &[(&str, &[u8])] = &[
     ("icons/x.svg", include_bytes!("../assets/icons/x.svg")),
+    (icon::SUN, include_bytes!("../assets/icons/sun.svg")),
+    (icon::MOON, include_bytes!("../assets/icons/moon.svg")),
     (
         "icons/minus.svg",
         include_bytes!("../assets/icons/minus.svg"),

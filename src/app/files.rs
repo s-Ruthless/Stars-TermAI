@@ -405,6 +405,7 @@ impl StarsTermAiApp {
 
     /// 文件面板「新建文件夹」：弹出名称输入框。
     pub fn new_folder_hint(&mut self, is_local: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.context_menu = None;
         let Some(tab) = self.active_conn() else {
             return;
         };
@@ -422,6 +423,33 @@ impl StarsTermAiApp {
             input,
             error: None,
             rename_from: None,
+            is_file: false,
+        });
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// 文件面板「新建文件」：在当前目录弹出文件名输入框（创建一个空文件）。
+    pub fn new_file_hint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.context_menu = None;
+        let Some(tab) = self.active_conn() else {
+            return;
+        };
+        if tab.state != ConnState::Connected {
+            self.status = "当前终端未连接，无法操作远程目录".to_string();
+            cx.notify();
+            return;
+        }
+        let conn_id = tab.id;
+        let input = cx.new(|cx| TextInput::new(cx, "新文件名称", ""));
+        let handle = input.read(cx).handle();
+        self.folder_dialog = Some(FolderDialogState {
+            conn_id,
+            is_local: false,
+            input,
+            error: None,
+            rename_from: None,
+            is_file: true,
         });
         window.focus(&handle, cx);
         cx.notify();
@@ -463,6 +491,7 @@ impl StarsTermAiApp {
             input,
             error: None,
             rename_from: Some(name),
+            is_file: false,
         });
         window.focus(&handle, cx);
         cx.notify();
@@ -557,7 +586,14 @@ impl StarsTermAiApp {
         let name = dialog.input.read(cx).text().trim().to_string();
         if name.is_empty() {
             if let Some(d) = self.folder_dialog.as_mut() {
-                d.error = Some("请填写文件夹名称".to_string());
+                d.error = Some(
+                    if dialog.is_file && dialog.rename_from.is_none() {
+                        "请填写文件名称"
+                    } else {
+                        "请填写文件夹名称"
+                    }
+                    .to_string(),
+                );
             }
             cx.notify();
             return;
@@ -658,6 +694,71 @@ impl StarsTermAiApp {
                     }
                     cx.notify();
                 });
+            })
+            .detach();
+            return;
+        }
+        // 新建文件模式：在当前目录创建一个空文件，不覆盖已存在的同名文件。
+        if dialog.is_file {
+            if dialog.is_local {
+                let base = if cwd.is_empty() {
+                    self.local_home.clone()
+                } else {
+                    cwd
+                };
+                let path = PathBuf::from(&base).join(&name);
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    Ok(_) => {
+                        self.folder_dialog = None;
+                        self.status = format!("已新建本地文件：{}", path.display());
+                        self.refresh_files_for(dialog.conn_id, true, cx);
+                    }
+                    Err(err) => {
+                        if let Some(d) = self.folder_dialog.as_mut() {
+                            d.error = Some(format!("新建文件失败：{err}"));
+                        }
+                    }
+                }
+                cx.notify();
+                return;
+            }
+            let Some(host) = self.host(host_id).cloned() else {
+                self.folder_dialog = None;
+                cx.notify();
+                return;
+            };
+            let base = if cwd.is_empty() { "/".to_string() } else { cwd };
+            let path = if base.ends_with('/') {
+                format!("{base}{name}")
+            } else {
+                format!("{base}/{name}")
+            };
+            self.folder_dialog = None;
+            self.status = format!("正在新建远程文件：{path}");
+            cx.notify();
+            let backend = self.backend.clone();
+            cx.spawn(async move |this, cx| {
+                let b = backend.clone();
+                let h = host.clone();
+                let p = path.clone();
+                let result = run_blocking_protocol(move || b.create_file(&h, &p)).await;
+                this.update(cx, |app, cx| {
+                    match result {
+                        Ok(()) => {
+                            app.status = format!("已新建远程文件：{path}");
+                            app.refresh_files_for(dialog.conn_id, false, cx);
+                        }
+                        Err(err) => {
+                            app.status = format!("新建远程文件失败：{err}");
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
             })
             .detach();
             return;

@@ -25,18 +25,22 @@ use gpui_platform::application;
 use config::WindowState;
 
 /// 2K/4K 适配后的初始窗口尺寸上限（逻辑像素）；实际尺寸按主屏工作区比例自适应。
-const PREFERRED_MAX: (f32, f32) = (1680., 1020.);
+/// 宽度收紧到约 1360 上限，避免在 1080p 屏上默认窗口横向铺得过宽、三栏留白失衡。
+const PREFERRED_MAX: (f32, f32) = (1360., 1020.);
 const MIN_SIZE: (f32, f32) = (1180., 680.);
+/// 初始宽度 / 高度占主屏可用工作区的比例：宽度 0.68、高度 0.80。
+const INITIAL_WIDTH_RATIO: f32 = 0.68;
+const INITIAL_HEIGHT_RATIO: f32 = 0.80;
 
 /// 按主屏工作区计算初始窗口与最小窗口尺寸（逻辑像素）：
-/// 期望宽 = clamp(visible_w*0.78, 1180, 1680)，再取 min(期望宽, visible_w*0.92).max(320)；
+/// 期望宽 = clamp(visible_w*0.68, 1180, 1360)，再取 min(期望宽, visible_w*0.92).max(320)；
 /// 期望高 = clamp(visible_h*0.80, 680, 1020)，再取 min(期望高, visible_h*0.92).max(240)；
 /// 最小尺寸不超过初始尺寸。
 fn adaptive_window_sizes(avail_w: f32, avail_h: f32) -> ((f32, f32), (f32, f32)) {
     let has_w = avail_w.is_finite() && avail_w > 0.;
     let has_h = avail_h.is_finite() && avail_h > 0.;
     let width = if has_w {
-        (avail_w * 0.78)
+        (avail_w * INITIAL_WIDTH_RATIO)
             .clamp(MIN_SIZE.0, PREFERRED_MAX.0)
             .min(avail_w * 0.92)
             .max(320.)
@@ -44,7 +48,7 @@ fn adaptive_window_sizes(avail_w: f32, avail_h: f32) -> ((f32, f32), (f32, f32))
         PREFERRED_MAX.0
     };
     let height = if has_h {
-        (avail_h * 0.80)
+        (avail_h * INITIAL_HEIGHT_RATIO)
             .clamp(MIN_SIZE.1, PREFERRED_MAX.1)
             .min(avail_h * 0.92)
             .max(240.)
@@ -175,15 +179,15 @@ mod tests {
     #[test]
     fn adaptive_window_sizes_scale_for_common_work_areas() {
         let (i, m) = adaptive_window_sizes(1920., 1080.);
-        assert!(approx(i.0, 1497.6) && approx(i.1, 864.));
+        assert!(approx(i.0, 1305.6) && approx(i.1, 864.));
         assert!(approx(m.0, 1180.) && approx(m.1, 680.));
 
         let (i, m) = adaptive_window_sizes(2560., 1440.);
-        assert!(approx(i.0, 1680.) && approx(i.1, 1020.));
+        assert!(approx(i.0, 1360.) && approx(i.1, 1020.));
         assert!(approx(m.0, 1180.) && approx(m.1, 680.));
 
         let (i, m) = adaptive_window_sizes(3840., 2160.);
-        assert!(approx(i.0, 1680.) && approx(i.1, 1020.));
+        assert!(approx(i.0, 1360.) && approx(i.1, 1020.));
         assert!(approx(m.0, 1180.) && approx(m.1, 680.));
     }
 

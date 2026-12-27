@@ -4,12 +4,17 @@
 //! 输入区可选「请求批准 / 完全允许」权限模式：「完全允许」时命令自动执行并记入审计日志，
 //! 执行结果会回传模型继续分析并自动执行下一步，直到模型给出最终结论或达到单轮步数上限。
 
+use std::cell::Cell;
+use std::ops::Range;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, MouseButton, div, prelude::*, px,
-    rgb,
+    AnyElement, Bounds, Context, FontWeight, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, TextAlign, TextRun, Window, WrappedLine, div,
+    fill, point, prelude::*, px, rgb, size,
 };
 
-use crate::app::StarsTermAiApp;
+use crate::app::{AiTextSelection, StarsTermAiApp};
 use crate::assets::icon;
 use crate::model::{
     AiApprovalMode, AiAttachment, ChatMessage, ChatRole, CommandCard, CommandState,
@@ -21,15 +26,28 @@ pub fn render(
     app: &StarsTermAiApp,
     ai_focused: bool,
     panel_w: f32,
+    window: &mut Window,
     cx: &mut Context<StarsTermAiApp>,
 ) -> impl IntoElement {
     // 随面板拖拽宽度自适应消息气泡最大宽度，宽面板下不至于只占左侧一小条。
     let bubble_max_w = (panel_w - 48.).clamp(220., 420.);
+    let active_session_id = app.active_session;
+    let selected = app.ai_text_selection.clone();
+    let output_focus = app.ai_output_focus.clone();
     let messages: Vec<AnyElement> = app
         .active_ai_messages()
         .iter()
         .enumerate()
-        .map(|(idx, msg)| message_view(idx, msg, bubble_max_w, cx))
+        .map(|(idx, msg)| {
+            let mut msg_ctx = AiMessageCtx {
+                max_w: bubble_max_w,
+                session_id: active_session_id,
+                selection: selected.clone(),
+                focus: output_focus.clone(),
+                window: &mut *window,
+            };
+            message_view(idx, msg, &mut msg_ctx, cx)
+        })
         .collect();
     let empty = messages.is_empty();
     let has_session = app.session().is_some();
@@ -52,6 +70,16 @@ pub fn render(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| this.close_ai_approval_menu(cx)),
+        )
+        // 拖选 AI 输出后在面板任意位置松开鼠标都结束拖选，避免移出文本块后仍处于拖选态。
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if this.ai_selecting {
+                    this.ai_selecting = false;
+                    cx.notify();
+                }
+            }),
         )
         .child(head(app, panel_w, cx))
         .child(
@@ -83,7 +111,7 @@ pub fn render(
                             "输入运维问题或排障指令，AI 会结合当前主机信息与终端最近输出给出建议；终端右键「添加到 AI 对话」可先附上选中内容再提问。涉及的命令需你确认后才会执行。"
                         }
                     } else {
-                        "尚未配置 AI 模型接口：点击右上角「设置」填写 OpenAI 兼容接口地址、模型名称与 API Key 后即可使用。"
+                        "尚未配置 AI 模型接口：打开右下角「设置」→「AI 助手」，填写接口地址、模型名称与 API Key 后即可使用。"
                     };
                     el.child(
                         div()
@@ -150,8 +178,8 @@ fn head(app: &StarsTermAiApp, panel_w: f32, cx: &mut Context<StarsTermAiApp>) ->
             theme::neutral_wash(),
         )
     };
-    // 模型徽标最大宽度随面板宽度收缩：300px 时约 90px，给标题、设置按钮与关闭按钮留足空间。
-    let badge_max_w = (panel_w - 210.).clamp(56., 110.);
+    // 模型徽标最大宽度随面板宽度收缩，给标题、关闭按钮留足空间。
+    let badge_max_w = (panel_w - 150.).clamp(56., 140.);
     let badge = div()
         .id("ai-model-badge")
         .min_w_0()
@@ -166,30 +194,10 @@ fn head(app: &StarsTermAiApp, panel_w: f32, cx: &mut Context<StarsTermAiApp>) ->
         .line_height(px(theme::LINE_MICRO))
         .child(badge_text)
         .into_any_element();
-    let actions: AnyElement = if panel_w < 340. {
-        widgets::icon_button(
-            "ai-settings",
-            icon::SETTINGS,
-            14.,
-            theme::text_muted(),
-            cx.listener(|this, _, window, cx| this.open_ai_settings(window, cx)),
-        )
-        .into_any_element()
-    } else {
-        widgets::button(
-            "ai-settings",
-            "设置",
-            Tone::Ghost,
-            true,
-            cx.listener(|this, _, window, cx| this.open_ai_settings(window, cx)),
-        )
-        .into_any_element()
-    };
-
     crate::ui::right_dock::panel_header(
         "AI 运维助手",
         Some(badge),
-        Some(actions),
+        None,
         cx.listener(|this, _, _, cx| this.close_right_panel(cx)),
     )
 }
@@ -279,12 +287,284 @@ fn render_ai_text(text: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// AI 输出文本的排版缓存：按实际内容宽度换行后的各行布局 + 每行在原文中的字节偏移。
+struct AiTextLayout {
+    lines: Vec<WrappedLine>,
+    line_offsets: Vec<usize>,
+    line_height: Pixels,
+    total_height: Pixels,
+    width: Pixels,
+    text_len: usize,
+}
+
+fn build_ai_text_layout(text: &str, wrap_width: f32, window: &Window) -> AiTextLayout {
+    let font_size = px(theme::TEXT_BODY);
+    let line_height = px(theme::LINE_BODY);
+    let shared: gpui::SharedString = text.to_string().into();
+    let run = TextRun {
+        len: shared.len(),
+        font: theme::ui_font(),
+        color: rgb(theme::text()).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let lines: Vec<WrappedLine> = window
+        .text_system()
+        .shape_text(
+            shared,
+            font_size,
+            &[run],
+            Some(px(wrap_width.max(60.))),
+            None,
+        )
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default();
+    let mut line_offsets = Vec::with_capacity(lines.len());
+    let mut offset = 0usize;
+    for line in text.split('\n') {
+        line_offsets.push(offset);
+        offset += line.len() + 1;
+    }
+    let mut total_height = px(0.);
+    let mut width = px(1.);
+    for line in &lines {
+        let lh = line.size(line_height).height;
+        total_height += lh;
+        width = width.max(line.width());
+    }
+    if lines.is_empty() {
+        total_height = line_height;
+    }
+    AiTextLayout {
+        lines,
+        line_offsets,
+        line_height,
+        total_height,
+        width,
+        text_len: text.len(),
+    }
+}
+
+fn ai_hit_index(layout: &AiTextLayout, bounds: Bounds<Pixels>, position: Point<Pixels>) -> usize {
+    let x = position.x - bounds.left();
+    let y = position.y - bounds.top();
+    if y < px(0.) {
+        return 0;
+    }
+    let mut top = px(0.);
+    let lh = layout.line_height;
+    for (i, line) in layout.lines.iter().enumerate() {
+        let h = line.size(lh).height;
+        if y < top + h || i + 1 == layout.lines.len() {
+            let base = layout.line_offsets.get(i).copied().unwrap_or(0);
+            let local_y = (y - top).clamp(px(0.), (h - px(0.01)).max(px(0.)));
+            let idx = match line.closest_index_for_position(point(x, local_y), lh) {
+                Ok(idx) | Err(idx) => idx,
+            };
+            return (base + idx.min(line.len())).min(layout.text_len);
+        }
+        top += h;
+    }
+    layout.text_len
+}
+
+fn paint_ai_selection(
+    layout: &AiTextLayout,
+    selection: Range<usize>,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let lh = layout.line_height;
+    let color = theme::tint(theme::accent(), 0x48);
+    let mut top = px(0.);
+    for (i, line) in layout.lines.iter().enumerate() {
+        let base = layout.line_offsets.get(i).copied().unwrap_or(0);
+        let len = line.len();
+        let line_end = base + len;
+        let range_start = selection.start.max(base);
+        let range_end = selection.end.min(line_end);
+        let covers_newline =
+            i + 1 < layout.lines.len() && selection.start <= line_end && selection.end > line_end;
+        if range_start < range_end || covers_newline {
+            let a = range_start.saturating_sub(base).min(len);
+            let b = if covers_newline {
+                len
+            } else {
+                range_end.saturating_sub(base).min(len)
+            };
+            let boundaries = line.wrap_boundaries();
+            let mut row_start = 0usize;
+            for k in 0..=boundaries.len() {
+                let row_end = if k < boundaries.len() {
+                    let wb = &boundaries[k];
+                    line.runs()
+                        .get(wb.run_ix)
+                        .and_then(|run| run.glyphs.get(wb.glyph_ix))
+                        .map(|glyph| glyph.index)
+                        .unwrap_or(len)
+                } else {
+                    len
+                };
+                let s = a.max(row_start);
+                let e = b.min(row_end);
+                if s < e {
+                    let row_start_x = line.unwrapped_layout.x_for_index(row_start);
+                    let xs = line.unwrapped_layout.x_for_index(s) - row_start_x;
+                    let xe = line.unwrapped_layout.x_for_index(e) - row_start_x;
+                    let rect = Bounds::new(
+                        point(
+                            bounds.left() + xs.max(px(0.)),
+                            bounds.top() + top + lh * (k as f32),
+                        ),
+                        size((xe - xs).max(px(2.)), lh),
+                    );
+                    window.paint_quad(fill(rect, color));
+                }
+                row_start = row_end;
+            }
+        }
+        top += line.size(lh).height;
+    }
+}
+
+/// 可鼠标拖选复制的 AI 输出文本块：拖选高亮，Ctrl+C / 右键复制选区，Ctrl+A 全选。
+/// 渲染一条 AI 消息所需的共享上下文（避免参数列表过长）。
+struct AiMessageCtx<'a> {
+    max_w: f32,
+    session_id: u64,
+    selection: Option<AiTextSelection>,
+    focus: gpui::FocusHandle,
+    window: &'a mut Window,
+}
+
+fn selectable_ai_reply(
+    idx: usize,
+    text: &str,
+    ctx: &mut AiMessageCtx<'_>,
+    cx: &mut Context<StarsTermAiApp>,
+) -> AnyElement {
+    let max_w = ctx.max_w;
+    let session_id = ctx.session_id;
+    let focus = ctx.focus.clone();
+    let selected_range = ctx
+        .selection
+        .as_ref()
+        .filter(|sel| sel.session_id == session_id && sel.message_idx == idx)
+        .map(AiTextSelection::range)
+        .filter(|range| !range.is_empty());
+    let window = &mut *ctx.window;
+    let content_w = (max_w - theme::SPACE_3 * 2.).max(120.);
+    let layout = Rc::new(build_ai_text_layout(text, content_w, window));
+    let bounds_cell: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
+
+    let paint_layout = layout.clone();
+    let prepaint_bounds = bounds_cell.clone();
+    let canvas = gpui::canvas(
+        move |bounds, _window, _cx| {
+            prepaint_bounds.set(Some(bounds));
+        },
+        move |bounds, _, window, cx| {
+            if let Some(range) = selected_range.clone() {
+                paint_ai_selection(&paint_layout, range, bounds, window);
+            }
+            let lh = paint_layout.line_height;
+            let mut top = px(0.);
+            for line in &paint_layout.lines {
+                let h = line.size(lh).height;
+                let origin = point(bounds.left(), bounds.top() + top);
+                let line_bounds =
+                    Bounds::new(origin, size(bounds.size.width.max(paint_layout.width), h));
+                let _ = line.paint(origin, lh, TextAlign::Left, Some(line_bounds), window, cx);
+                top += h;
+            }
+        },
+    )
+    .w(layout.width)
+    .h(layout.total_height);
+
+    let down_layout = layout.clone();
+    let down_bounds = bounds_cell.clone();
+    let move_layout = layout.clone();
+    let move_bounds = bounds_cell.clone();
+    div()
+        .id(("ai-selectable-output", idx))
+        .w(layout.width)
+        .track_focus(&focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                window.focus(&this.ai_output_focus, cx);
+                if let Some(bounds) = down_bounds.get() {
+                    let hit = ai_hit_index(&down_layout, bounds, ev.position);
+                    this.ai_selecting = true;
+                    this.ai_text_selection = Some(AiTextSelection {
+                        session_id,
+                        message_idx: idx,
+                        anchor: hit,
+                        cursor: hit,
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _window, cx| {
+            if !this.ai_selecting {
+                return;
+            }
+            let Some(bounds) = move_bounds.get() else {
+                return;
+            };
+            let hit = ai_hit_index(&move_layout, bounds, ev.position);
+            if let Some(sel) = this.ai_text_selection.as_mut()
+                && sel.session_id == session_id
+                && sel.message_idx == idx
+                && sel.cursor != hit
+            {
+                sel.cursor = hit;
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if this.ai_selecting {
+                    this.ai_selecting = false;
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, _, _, cx| {
+                if this.copy_ai_selection(cx) {
+                    cx.stop_propagation();
+                }
+            }),
+        )
+        .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+            let ctrl = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
+            let key = ev.keystroke.key.to_lowercase();
+            if ctrl && key == "c" {
+                this.copy_ai_selection(cx);
+                cx.stop_propagation();
+            } else if ctrl && key == "a" {
+                this.select_all_ai_message(idx, cx);
+                cx.stop_propagation();
+            }
+        }))
+        .child(canvas)
+        .into_any_element()
+}
+
 fn message_view(
     idx: usize,
     msg: &ChatMessage,
-    max_w: f32,
+    ctx: &mut AiMessageCtx<'_>,
     cx: &mut Context<StarsTermAiApp>,
 ) -> AnyElement {
+    let max_w = ctx.max_w;
     match msg.role {
         ChatRole::User => div()
             .self_end()
@@ -315,7 +595,7 @@ fn message_view(
             )
             .into_any_element(),
         ChatRole::Ai => {
-            let copy_text = msg.text.clone();
+            let reply = selectable_ai_reply(idx, &msg.text, ctx, cx);
             div()
                 .self_start()
                 .max_w(px(max_w))
@@ -324,25 +604,10 @@ fn message_view(
                 .gap(px(theme::SPACE_1))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(theme::SPACE_2))
-                        .child(
-                            div()
-                                .text_size(px(theme::TEXT_MICRO))
-                                .line_height(px(theme::LINE_MICRO))
-                                .text_color(rgb(theme::accent()))
-                                .child("AI 助手"),
-                        )
-                        .child(widgets::button(
-                            ("ai-copy-reply", idx),
-                            "复制",
-                            Tone::Ghost,
-                            true,
-                            cx.listener(move |this, _, _, cx| {
-                                this.copy_ai_text(copy_text.clone(), cx)
-                            }),
-                        )),
+                        .text_size(px(theme::TEXT_MICRO))
+                        .line_height(px(theme::LINE_MICRO))
+                        .text_color(rgb(theme::accent()))
+                        .child("AI 助手"),
                 )
                 .child(
                     div()
@@ -355,7 +620,7 @@ fn message_view(
                         .text_size(px(theme::TEXT_BODY))
                         .line_height(px(theme::LINE_BODY))
                         .text_color(rgb(theme::text()))
-                        .child(render_ai_text(&msg.text))
+                        .child(reply)
                         .when_some(msg.command.as_ref(), |el, cmd| {
                             el.child(command_card(cmd, cx))
                         }),
@@ -790,8 +1055,7 @@ fn input_area(
     let busy = app.active_ai_busy();
     let has_session = app.session().is_some();
     let pending: Vec<AiAttachment> = app.active_ai_attachments().to_vec();
-    let input_lines = app.ai_input.read(cx).text().split('\n').count();
-    let input_h = (input_lines.clamp(3, 6) as f32) * 22.0;
+    let input_h = app.ai_input_height.clamp(72., 420.);
     div()
         .flex_none()
         .border_t_1()
@@ -816,6 +1080,34 @@ fn input_area(
                     ),
             )
         })
+        // 输入框顶部拖动条：按住向上拖动放大输入区域。
+        .child(
+            div()
+                .id("ai-input-resize-handle")
+                .group("ai-input-resize-handle")
+                .w_full()
+                .h(px(8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_row_resize()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                        this.ai_input_drag = Some((f32::from(ev.position.y), this.ai_input_height));
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .w(px(32.))
+                        .h(px(3.))
+                        .rounded_full()
+                        .bg(rgb(theme::border()))
+                        .group_hover("ai-input-resize-handle", |s| s.bg(rgb(theme::accent()))),
+                ),
+        )
         .child(
             div()
                 .id("ai-input-shell")
@@ -827,7 +1119,7 @@ fn input_area(
                 .border_1()
                 .border_color(rgb(border_color))
                 .rounded(px(theme::radius_ctrl()))
-                .overflow_y_scroll()
+                .overflow_hidden()
                 .text_size(px(theme::TEXT_BODY))
                 .line_height(px(theme::LINE_BODY))
                 .text_color(rgb(theme::text()))

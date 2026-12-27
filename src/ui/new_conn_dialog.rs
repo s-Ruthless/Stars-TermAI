@@ -701,11 +701,7 @@ fn group_option(
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_2))
-                .child(widgets::icon(
-                    icon::SERVER,
-                    theme::ICON_SM,
-                    theme::folder_yellow(),
-                ))
+                .child(widgets::icon(icon::SERVER, theme::ICON_SM, theme::accent()))
                 .child(
                     div()
                         .text_size(px(theme::TEXT_BODY))

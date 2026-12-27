@@ -239,13 +239,36 @@ where
                 .children(left_extra),
         )
         .children(actions)
-        .child(widgets::icon_button(
-            "panel-close",
-            icon::X,
-            13.,
-            theme::text_faint(),
-            on_close,
-        ))
+        // 关闭按钮：热区保持 28px 方便点击，悬停填充方块固定 24px，与标题栏主题切换按钮一致；X 悬停变红。
+        .child(
+            div()
+                .id("panel-close")
+                .group("panel-close")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .flex_none()
+                .cursor_pointer()
+                .on_click(on_close)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.))
+                        .rounded(px(theme::radius_ctrl()))
+                        .group_hover("panel-close", |s| s.bg(rgb(theme::red_wash())))
+                        .child(
+                            gpui::svg()
+                                .path(icon::X)
+                                .size(px(13.))
+                                .flex_none()
+                                .text_color(rgb(theme::text_faint()))
+                                .group_hover("panel-close", |s| s.text_color(rgb(theme::red()))),
+                        ),
+                ),
+        )
 }
 
 /// 状态监控 / 文件管理 的展开面板卡片（停靠在导航栏左侧，宽度跟随 app.data_panel_w 可拖拽调整）。

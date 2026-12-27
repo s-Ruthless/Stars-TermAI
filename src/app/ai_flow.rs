@@ -249,6 +249,64 @@ impl StarsTermAiApp {
         cx.notify();
     }
 
+    /// 复制 AI 输出当前鼠标选中的文本（按字节边界安全截取）。没有选区时返回 false。
+    pub fn copy_ai_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(sel) = self.ai_text_selection.clone() else {
+            return false;
+        };
+        let range = sel.range();
+        if range.is_empty() || sel.session_id != self.active_session {
+            return false;
+        }
+        let Some(msg) = self
+            .sessions
+            .iter()
+            .find(|s| s.id == sel.session_id)
+            .and_then(|s| s.ai_messages.get(sel.message_idx))
+        else {
+            return false;
+        };
+        if msg.role != ChatRole::Ai {
+            return false;
+        }
+        let text = &msg.text;
+        let mut lo = range.start.min(text.len());
+        let mut hi = range.end.min(text.len());
+        while lo > 0 && !text.is_char_boundary(lo) {
+            lo -= 1;
+        }
+        while hi < text.len() && !text.is_char_boundary(hi) {
+            hi += 1;
+        }
+        if lo >= hi {
+            return false;
+        }
+        self.copy_ai_text(text[lo..hi].to_string(), cx);
+        true
+    }
+
+    /// Ctrl+A：选中当前 AI 消息的全部文本。
+    pub fn select_all_ai_message(&mut self, message_idx: usize, cx: &mut Context<Self>) {
+        let session_id = self.active_session;
+        let Some(len) = self
+            .sessions
+            .iter()
+            .find(|s| s.id == session_id)
+            .and_then(|s| s.ai_messages.get(message_idx))
+            .filter(|m| m.role == ChatRole::Ai)
+            .map(|m| m.text.len())
+        else {
+            return;
+        };
+        self.ai_text_selection = Some(AiTextSelection {
+            session_id,
+            message_idx,
+            anchor: 0,
+            cursor: len,
+        });
+        cx.notify();
+    }
+
     /// 空态快捷提问：填入 AI 输入框并立即发送（无会话或正在请求时忽略）。
     pub fn send_ai_quick(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.session().is_none() || self.active_ai_busy() {
@@ -368,7 +426,48 @@ impl StarsTermAiApp {
     }
 
     /// 打开 AI 设置弹窗。
-    pub fn open_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 系统设置 AI 页中的输入框内容变化：合法时立即保存并持久化，非法中间态不覆盖旧配置。
+    pub(crate) fn on_ai_settings_field_changed(&mut self, cx: &mut Context<Self>) {
+        let in_ai_tab =
+            self.settings_open && self.settings_tab == crate::ui::settings_dialog::SettingsTab::Ai;
+        if !in_ai_tab {
+            return;
+        }
+        if self.ai_testing {
+            self.ai_testing = false;
+            self.ai_test_seq = self.ai_test_seq.wrapping_add(1);
+        }
+        if !self.ai_testing && self.ai_test_status.take().is_some() {
+            cx.notify();
+        }
+        let endpoint = self.ai_endpoint_input.read(cx).text().trim().to_string();
+        let model = self.ai_model_input.read(cx).text().trim().to_string();
+        let key = self.ai_key_input.read(cx).text().trim().to_string();
+        if endpoint == self.ai.endpoint && model == self.ai.model && key == self.ai.api_key {
+            return;
+        }
+        match self.read_ai_form(cx) {
+            Ok(ai) => {
+                if ai.endpoint != self.ai.endpoint
+                    || ai.model != self.ai.model
+                    || ai.api_key != self.ai.api_key
+                {
+                    self.ai = ai;
+                    self.ai_settings_error = None;
+                    self.persist();
+                    self.status = "AI 设置已自动保存".to_string();
+                    cx.notify();
+                }
+            }
+            Err(_) => {
+                // 输入尚未完成（例如接口地址半截）不打断，也不覆盖已保存的配置。
+                cx.notify();
+            }
+        }
+    }
+
+    /// 把已保存的 AI 配置回填到设置表单控件。
+    pub(crate) fn prefill_ai_settings_inputs(&mut self, cx: &mut Context<Self>) {
         let endpoint = self.ai.endpoint.clone();
         let model = self.ai.model.clone();
         let key = self.ai.api_key.clone();
@@ -378,14 +477,6 @@ impl StarsTermAiApp {
             .update(cx, |i, cx| i.set_text_silent(&model, cx));
         self.ai_key_input
             .update(cx, |i, cx| i.set_text_silent(&key, cx));
-        self.ai_settings_open = true;
-        self.ai_settings_error = None;
-        self.ai_testing = false;
-        self.ai_test_status = None;
-        self.ai_test_seq = self.ai_test_seq.wrapping_add(1);
-        let handle = self.ai_endpoint_input.read(cx).handle();
-        window.focus(&handle, cx);
-        cx.notify();
     }
 
     pub fn close_ai_settings(&mut self, cx: &mut Context<Self>) {
@@ -445,7 +536,10 @@ impl StarsTermAiApp {
                 Err(err) => Err(err),
             };
             this.update(cx, |app, cx| {
-                if app.ai_test_seq != seq || !app.ai_settings_open {
+                let ai_panel_open = app.ai_settings_open
+                    || (app.settings_open
+                        && app.settings_tab == crate::ui::settings_dialog::SettingsTab::Ai);
+                if app.ai_test_seq != seq || !ai_panel_open {
                     return;
                 }
                 app.ai_testing = false;

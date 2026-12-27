@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use gpui::{
     AnyElement, Context, ElementInputHandler, FontWeight, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ObjectFit, div, img, prelude::*, px, rgb,
+    MouseDownEvent, MouseMoveEvent, ObjectFit, ScrollEvent, div, img, point, prelude::*, px, rgb,
 };
 
 use crate::app::StarsTermAiApp;
@@ -19,6 +19,8 @@ const FALLBACK_VIEWPORT_H: f32 = 640.0;
 const FALLBACK_VIEWPORT_W: f32 = 900.0;
 const PAD_X: f32 = 16.0;
 const PAD_Y: f32 = 14.0;
+/// 关闭自动换行时告知远端 PTY 的超宽列数，避免 readline 按可视宽度折行后再回写。
+const UNWRAPPED_PTY_COLS: u32 = 1000;
 
 /// 行高估算（滚动定位等无法访问 TextSystem 的场景）；缩放比例 clamp 在 0.9–1.4。
 pub fn line_height(settings: &crate::config::Settings) -> f32 {
@@ -427,6 +429,41 @@ fn visual_row_view(
     el.into_any_element()
 }
 
+/// 终端横向滚动条几何信息：(视口宽度, 最大横向偏移, 轨道长度, 滑块长度)。
+fn hscroll_geometry(app: &StarsTermAiApp) -> Option<(f32, f32, f32, f32)> {
+    let max_x = f32::from(app.terminal_scroll.max_offset().x);
+    let viewport = f32::from(app.terminal_scroll.bounds().size.width);
+    if max_x <= 0.5 || viewport <= 1.0 {
+        return None;
+    }
+    let track = (viewport - theme::SCROLLBAR_INSET * 2.0).max(1.0);
+    let content = viewport + max_x;
+    let thumb = (track * viewport / content).clamp(theme::SCROLLBAR_MIN_THUMB.min(track), track);
+    Some((viewport, max_x, track, thumb))
+}
+
+/// 设置终端横向滚动位置（像素，0 = 最左，max_x = 最右），保留纵向偏移。
+fn set_terminal_scroll_x(app: &mut StarsTermAiApp, offset_x: f32) {
+    let max_x = f32::from(app.terminal_scroll.max_offset().x).max(0.0);
+    let x = offset_x.clamp(0.0, max_x);
+    let y = app.terminal_scroll.offset().y;
+    app.terminal_scroll.set_offset(point(px(-x), y));
+}
+
+/// 按住底部横向滑块拖动时，根据鼠标横向位移更新滚动偏移。
+fn update_hscroll_drag(this: &mut StarsTermAiApp, mouse_x: f32, cx: &mut Context<StarsTermAiApp>) {
+    let Some((start_x, start_offset)) = this.terminal_hscroll_drag else {
+        return;
+    };
+    let Some((_, max_x, track, thumb)) = hscroll_geometry(this) else {
+        return;
+    };
+    let travel = (track - thumb).max(1.0);
+    let next = start_offset + (mouse_x - start_x) * max_x / travel;
+    set_terminal_scroll_x(this, next);
+    cx.notify();
+}
+
 pub fn render(
     app: &StarsTermAiApp,
     tab: &TerminalConn,
@@ -729,10 +766,53 @@ pub fn render(
         if width < 40.0 || height < 40.0 {
             return;
         }
-        let cols = (((width - PAD_X * 2.0) / char_w.max(1.0)).floor() as i64).clamp(20, 400) as u32;
+        let raw_cols =
+            (((width - PAD_X * 2.0) / char_w.max(1.0)).floor() as i64).clamp(20, 400) as u32;
+        // 关闭自动换行时给远端 PTY 一个很宽的列数，避免 readline 在可视宽度处自行折行、
+        // 再用 \r 回写导致单行缓冲光标错位和字符残留；超出视口的部分由本地横向滚动查看。
+        let cols = if soft_wrap {
+            raw_cols
+        } else {
+            UNWRAPPED_PTY_COLS
+        };
         let rows = (((height - PAD_Y * 2.0) / line_height).floor() as i64).clamp(5, 200) as u32;
         let _ = weak.update(cx, |this, cx| {
             this.request_terminal_resize(conn_id, cols, rows, cx);
+            if soft_wrap {
+                return;
+            }
+            let Some((before, after)) = this.find_conn(conn_id).map(|c| c.terminal.current_parts())
+            else {
+                return;
+            };
+            let cursor_chars = before.chars().count();
+            let total_chars = cursor_chars + after.chars().count();
+            let key = (conn_id, cursor_chars, total_chars);
+            if this.terminal_scroll_follow == Some(key) {
+                return;
+            }
+            this.terminal_scroll_follow = Some(key);
+            let max_x = f32::from(this.terminal_scroll.max_offset().x);
+            if max_x <= 0.5 {
+                return;
+            }
+            let cols_before: usize = before.chars().map(char_cols).sum();
+            let cursor_x = PAD_X + cols_before as f32 * char_w + char_w;
+            let cur = this.terminal_scroll.offset();
+            let scroll_x = (-f32::from(cur.x)).clamp(0.0, max_x);
+            let visible_left = scroll_x + PAD_X;
+            let visible_right = scroll_x + width - PAD_X;
+            let mut next_x = scroll_x;
+            if cursor_x > visible_right {
+                next_x = cursor_x - width + PAD_X + char_w;
+            } else if cursor_x < visible_left {
+                next_x = cursor_x - PAD_X - char_w;
+            }
+            next_x = next_x.clamp(0.0, max_x);
+            if (next_x - scroll_x).abs() > 0.5 {
+                this.terminal_scroll.set_offset(point(px(-next_x), cur.y));
+                cx.notify();
+            }
         });
     };
 
@@ -855,7 +935,10 @@ pub fn render(
     .left(px(0.))
     .size_full();
 
-    let wrap_label = if soft_wrap {
+    // 自动换行开关：浅/深色界面通用的半透明胶囊样式，不使用终端深色底块；
+    // 开启时用强调色浅底 + 描边，关闭时用中性半透明底 + 描边，背景图模式下自然透出底图。
+    let wrap_on = app.settings.terminal_soft_wrap;
+    let wrap_label = if wrap_on {
         "自动换行：开"
     } else {
         "自动换行：关"
@@ -912,6 +995,24 @@ pub fn render(
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if ev.pressed_button == Some(MouseButton::Left) {
+                            if this.terminal_hscroll_drag.is_some() {
+                                update_hscroll_drag(this, f32::from(ev.position.x), cx);
+                            }
+                        } else if this.terminal_hscroll_drag.take().is_some() {
+                            // 鼠标已松开但没收到 up（例如在窗口外松开）时，一旦出现无按键移动立即解除拖动。
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            if this.terminal_hscroll_drag.take().is_some() {
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .child(
                         div()
                             .id("terminal-scroll")
@@ -923,7 +1024,22 @@ pub fn render(
                             .overflow_y_scroll()
                             .when(!soft_wrap, |el| el.overflow_x_scroll())
                             .track_scroll(&app.terminal_scroll)
-                            .on_scroll(cx.listener(|_, _, _, cx| {
+                            .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
+                                // 关闭自动换行时，Shift + 滚轮把纵向滚轮量转为横向滚动。
+                                // GPUI 默认滚动监听先于自定义监听执行，这里把默认带走的纵向位移还原。
+                                if !this.settings.terminal_soft_wrap && ev.modifiers.shift {
+                                    let Some((_, max_x, _, _)) = hscroll_geometry(this) else {
+                                        cx.notify();
+                                        return;
+                                    };
+                                    let dy = f32::from(ev.delta.pixel_delta(px(line_height)).y);
+                                    let cur = this.terminal_scroll.offset();
+                                    let max_y = f32::from(this.terminal_scroll.max_offset().y);
+                                    let restored_y = (f32::from(cur.y) - dy).clamp(-max_y, 0.0);
+                                    let next_x = -(f32::from(cur.x) + dy).clamp(-max_x, 0.0);
+                                    this.terminal_scroll
+                                        .set_offset(point(px(next_x), px(restored_y)));
+                                }
                                 cx.notify();
                             }))
                             .font(theme::mono_font())
@@ -947,10 +1063,55 @@ pub fn render(
                         crate::ui::widgets::ScrollAxis::Vertical,
                     ))
                     .when(!soft_wrap, |el| {
-                        el.child(crate::ui::widgets::scroll_thumb(
-                            app.terminal_scroll.clone(),
-                            crate::ui::widgets::ScrollAxis::Horizontal,
-                        ))
+                        el.child(
+                            div()
+                                .id("terminal-hscroll-hit")
+                                .absolute()
+                                .left(px(0.))
+                                .right(px(0.))
+                                .bottom(px(0.))
+                                .h(px(
+                                    theme::SCROLLBAR_STRONG_WIDTH + theme::SCROLLBAR_INSET * 2.0
+                                ))
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                                        // 阻止冒泡会跳过外层终端的聚焦处理，这里手动把焦点还给终端，
+                                        // 避免点击/拖动横向滚动条后继续输入无效。
+                                        window.focus(&this.terminal_focus, cx);
+                                        let Some((_, max_x, track, thumb)) = hscroll_geometry(this)
+                                        else {
+                                            return;
+                                        };
+                                        cx.stop_propagation();
+                                        let b = this.terminal_scroll.bounds();
+                                        let track_left =
+                                            f32::from(b.left()) + theme::SCROLLBAR_INSET;
+                                        let cur = (-f32::from(this.terminal_scroll.offset().x))
+                                            .clamp(0.0, max_x);
+                                        let thumb_w = thumb.min(track);
+                                        let travel = (track - thumb_w).max(1.0);
+                                        let thumb_x =
+                                            track_left + travel * (cur / max_x.max(0.001));
+                                        let mx = f32::from(ev.position.x);
+                                        let mut offset = cur;
+                                        if mx < thumb_x || mx > thumb_x + thumb_w {
+                                            let ratio = ((mx - track_left - thumb_w / 2.0)
+                                                / travel)
+                                                .clamp(0.0, 1.0);
+                                            offset = max_x * ratio;
+                                            set_terminal_scroll_x(this, offset);
+                                        }
+                                        this.terminal_hscroll_drag = Some((mx, offset));
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(crate::ui::widgets::scroll_thumb_strong(
+                                    app.terminal_scroll.clone(),
+                                    crate::ui::widgets::ScrollAxis::Horizontal,
+                                )),
+                        )
                     }),
             ),
         )
@@ -980,10 +1141,27 @@ pub fn render(
                     div()
                         .id("terminal-wrap-toggle")
                         .flex_none()
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
                         .px(px(theme::SPACE_2))
-                        .rounded(px(theme::radius_micro()))
-                        .bg(theme::term_control_bg())
-                        .text_color(rgb(theme::term_text()))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if wrap_on {
+                            theme::tint(theme::accent(), 0x66)
+                        } else {
+                            theme::tint(theme::border(), 0xCC)
+                        })
+                        .bg(if wrap_on {
+                            theme::tint(theme::accent(), 0x22)
+                        } else {
+                            theme::tint(theme::text_muted(), 0x12)
+                        })
+                        .text_color(if wrap_on {
+                            rgb(theme::accent())
+                        } else {
+                            rgb(theme::text_muted())
+                        })
                         .text_size(px(theme::TEXT_MICRO))
                         .line_height(px(theme::LINE_CAPTION))
                         .cursor_pointer()
@@ -992,7 +1170,13 @@ pub fn render(
                             cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 let next = !this.settings.terminal_soft_wrap;
+                                this.terminal_hscroll_drag = None;
+                                this.terminal_scroll_follow = None;
                                 this.change_settings(cx, |s| s.terminal_soft_wrap = next);
+                                if next {
+                                    let y = this.terminal_scroll.offset().y;
+                                    this.terminal_scroll.set_offset(point(px(0.), y));
+                                }
                                 this.status = if next {
                                     "终端自动换行已开启".to_string()
                                 } else {

@@ -34,6 +34,7 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
     };
 
     let is_rename = dialog.rename_from.is_some();
+    let is_file = dialog.is_file && !is_rename;
     let body = div()
         .flex()
         .flex_col()
@@ -87,6 +88,8 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> AnyElem
         "new-folder",
         if is_rename {
             "重命名"
+        } else if is_file {
+            "新建文件"
         } else {
             "新建文件夹"
         },

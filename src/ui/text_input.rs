@@ -75,9 +75,11 @@ pub struct TextInput {
     multiline: bool,
     /// 回车提交模式（AI 输入框）：Enter 不插入换行、不拦截，交给外层输入区处理发送；Shift+Enter 仍换行
     submit_on_enter: bool,
-    /// 多行绘制结果（行起始字节 + 该行排版），用于点击定位
-    last_rows: Vec<(usize, ShapedLine)>,
+    /// 多行绘制结果（行起始字节、行结束字节、该行排版），用于点击定位与光标滚动
+    last_rows: Vec<(usize, usize, ShapedLine)>,
     last_line_height: Pixels,
+    /// 多行输入框当前滚动的首行下标（跟随光标，保证粘贴/输入后的光标始终可见）
+    scroll_row: usize,
 }
 
 impl TextInput {
@@ -99,6 +101,7 @@ impl TextInput {
             submit_on_enter: false,
             last_rows: Vec::new(),
             last_line_height: px(18.),
+            scroll_row: 0,
         }
     }
 
@@ -233,6 +236,8 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        // 阻止事件继续传递到 on_key_down，避免 Ctrl+V 被 action 和按键监听各粘贴一次。
+        cx.stop_propagation();
         self.paste_now(window, cx);
     }
 
@@ -392,8 +397,10 @@ impl TextInput {
                 return None;
             }
             let local = bounds.localize(&position)?;
-            let row = ((local.y / self.last_line_height) as usize).min(self.last_rows.len() - 1);
-            let (row_start, line) = &self.last_rows[row];
+            let clicked_row = ((local.y / self.last_line_height).max(0.) as usize)
+                .saturating_add(self.scroll_row);
+            let row = clicked_row.min(self.last_rows.len() - 1);
+            let (row_start, _, line) = &self.last_rows[row];
             let idx = line.closest_index_for_x(local.x);
             return Some((row_start + idx).min(self.content.len()));
         }
@@ -649,7 +656,9 @@ struct TextElement {
 
 struct PrepaintState {
     line: Option<ShapedLine>,
-    rows: Vec<(usize, ShapedLine)>,
+    rows: Vec<(usize, usize, ShapedLine)>,
+    scroll_row: usize,
+    visible_rows: usize,
     cursor: Option<PaintQuad>,
     selections: Vec<PaintQuad>,
     scroll_x: Pixels,
@@ -694,11 +703,17 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let input = self.input.read(cx);
-        let content = input.content.clone();
-        let masked = input.masked;
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let (content, masked, multiline, selected_range, cursor, prior_scroll_row) = {
+            let input = self.input.read(cx);
+            (
+                input.content.clone(),
+                input.masked,
+                input.multiline,
+                input.selected_range.clone(),
+                input.cursor_offset(),
+                input.scroll_row,
+            )
+        };
         let style = window.text_style();
 
         // 密文框：内容按字符数换成圆点。圆点「•」在 UTF-8 中占 3 字节，
@@ -713,8 +728,12 @@ impl Element for TextElement {
             }
         };
 
+        let (placeholder, marked_range_snapshot) = {
+            let input = self.input.read(cx);
+            (input.placeholder.clone(), input.marked_range.clone())
+        };
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), rgb(theme::text_faint()).into())
+            (placeholder, rgb(theme::text_faint()).into())
         } else if masked {
             (
                 SharedString::from("•".repeat(content.chars().count())),
@@ -724,10 +743,29 @@ impl Element for TextElement {
             (content.clone(), style.color)
         };
 
-        // 多行代码框：逐行排版，光标 / 选区按行定位
-        if input.multiline && !masked {
+        // 多行输入框：逐逻辑行排版并按可用宽度软换行；内容超过可视高度时跟随光标滚动。
+        if multiline && !masked {
             let font_size = style.font_size.to_pixels(window.rem_size());
             let line_h = window.line_height();
+            let font = style.font();
+            let max_w = bounds.size.width.max(px(40.));
+            let shape_piece = |text: &str| -> ShapedLine {
+                let run = TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: text_color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                window.text_system().shape_line(
+                    SharedString::from(text.to_string()),
+                    font_size,
+                    &[run],
+                    None,
+                )
+            };
+
             let mut spans: Vec<(usize, usize)> = Vec::new();
             let mut row_start = 0usize;
             for (i, ch) in display_text.char_indices() {
@@ -738,39 +776,76 @@ impl Element for TextElement {
             }
             spans.push((row_start, display_text.len()));
 
-            let mut shaped: Vec<(usize, ShapedLine)> = Vec::new();
+            let mut shaped: Vec<(usize, usize, ShapedLine)> = Vec::new();
             for (a, b) in spans {
-                let run = TextRun {
-                    len: b - a,
-                    font: style.font(),
-                    color: text_color,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                let text: SharedString = display_text[a..b].to_string().into();
-                let line = window
-                    .text_system()
-                    .shape_line(text, font_size, &[run], None);
-                shaped.push((a, line));
-            }
-
-            let mut cursor_row = 0usize;
-            for (i, (a, line)) in shaped.iter().enumerate() {
-                let end = a + line.text.len();
-                if cursor >= *a && (cursor < end || i + 1 == shaped.len()) {
-                    cursor_row = i;
+                let logical = &display_text[a..b];
+                if logical.is_empty() {
+                    shaped.push((a, b, shape_piece("")));
+                    continue;
+                }
+                let mut off = 0usize;
+                while off < logical.len() {
+                    let rest = &logical[off..];
+                    let full = shape_piece(rest);
+                    if full.width() <= max_w {
+                        shaped.push((a + off, a + off + rest.len(), full));
+                        break;
+                    }
+                    // 二分查找能放进一行的最大字符边界；至少放一个字符，避免死循环。
+                    let boundaries: Vec<usize> = rest
+                        .char_indices()
+                        .map(|(i, ch)| i + ch.len_utf8())
+                        .collect();
+                    let mut lo = 0usize;
+                    let mut hi = boundaries.len();
+                    while lo < hi {
+                        let mid = (lo + hi) / 2;
+                        if full.x_for_index(boundaries[mid]) <= max_w {
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    let take = if lo == 0 {
+                        boundaries[0]
+                    } else {
+                        boundaries[lo - 1]
+                    };
+                    let piece = shape_piece(&rest[..take]);
+                    shaped.push((a + off, a + off + take, piece));
+                    off += take;
                 }
             }
-            let (row_a, row_line) = (&shaped[cursor_row].0, &shaped[cursor_row].1);
+
+            let mut cursor_row = shaped.len().saturating_sub(1);
+            for (i, (a, b, _)) in shaped.iter().enumerate() {
+                let at_wrap_boundary = cursor == *b
+                    && shaped
+                        .get(i + 1)
+                        .is_some_and(|(next_a, _, _)| *next_a == *b);
+                let belongs = cursor >= *a && (cursor < *b || (cursor == *b && !at_wrap_boundary));
+                if belongs {
+                    cursor_row = i;
+                    break;
+                }
+            }
+            let visible_rows = ((bounds.size.height / line_h).floor() as usize).max(1);
+            let max_scroll = shaped.len().saturating_sub(visible_rows);
+            let mut scroll_row = prior_scroll_row.min(max_scroll);
+            if cursor_row < scroll_row {
+                scroll_row = cursor_row;
+            } else if cursor_row >= scroll_row + visible_rows {
+                scroll_row = cursor_row + 1 - visible_rows;
+            }
+            scroll_row = scroll_row.min(max_scroll);
+
+            let (row_a, row_line) = (&shaped[cursor_row].0, &shaped[cursor_row].2);
             let caret_x =
                 row_line.x_for_index(cursor.saturating_sub(*row_a).min(row_line.text.len()));
+            let cursor_y = line_h * cursor_row.saturating_sub(scroll_row) as f32;
             let cursor_quad = fill(
                 Bounds::new(
-                    point(
-                        bounds.left() + caret_x,
-                        bounds.top() + line_h * cursor_row as f32 + px(2.),
-                    ),
+                    point(bounds.left() + caret_x, bounds.top() + cursor_y + px(2.)),
                     size(px(1.5), line_h - px(4.)),
                 ),
                 rgb(theme::accent()),
@@ -778,20 +853,23 @@ impl Element for TextElement {
 
             let mut selections: Vec<PaintQuad> = Vec::new();
             if !selected_range.is_empty() {
-                for (i, (a, line)) in shaped.iter().enumerate() {
-                    let b = a + line.text.len();
-                    let lo = selected_range.start.max(*a).min(b);
-                    let hi = selected_range.end.max(*a).min(b);
+                for (i, (a, b, line)) in shaped.iter().enumerate() {
+                    if i < scroll_row || i >= scroll_row + visible_rows {
+                        continue;
+                    }
+                    let lo = selected_range.start.max(*a).min(*b);
+                    let hi = selected_range.end.max(*a).min(*b);
                     if lo < hi {
+                        let y = line_h * (i - scroll_row) as f32;
                         selections.push(fill(
                             Bounds::from_corners(
                                 point(
                                     bounds.left() + line.x_for_index(lo - a),
-                                    bounds.top() + line_h * i as f32 + px(2.),
+                                    bounds.top() + y + px(2.),
                                 ),
                                 point(
                                     bounds.left() + line.x_for_index(hi - a),
-                                    bounds.top() + line_h * (i as f32 + 1.) - px(2.),
+                                    bounds.top() + y + line_h - px(2.),
                                 ),
                             ),
                             theme::tint(theme::accent(), 0x40),
@@ -800,9 +878,13 @@ impl Element for TextElement {
                 }
             }
 
+            self.input
+                .update(cx, |input, _| input.scroll_row = scroll_row);
             return PrepaintState {
                 line: None,
                 rows: shaped,
+                scroll_row,
+                visible_rows,
                 cursor: Some(cursor_quad),
                 selections,
                 scroll_x: px(0.),
@@ -821,7 +903,7 @@ impl Element for TextElement {
         let marked_run = if masked {
             None
         } else {
-            input.marked_range.as_ref()
+            marked_range_snapshot.as_ref()
         };
         let runs = if let Some(marked) = marked_run {
             vec![
@@ -899,6 +981,8 @@ impl Element for TextElement {
         PrepaintState {
             line: Some(line),
             rows: Vec::new(),
+            scroll_row: 0,
+            visible_rows: 1,
             cursor: cursor_quad,
             selections: selection.into_iter().collect(),
             scroll_x,
@@ -944,9 +1028,15 @@ impl Element for TextElement {
             });
         } else {
             let rows = std::mem::take(&mut prepaint.rows);
-            for (i, (_, line)) in rows.iter().enumerate() {
+            let scroll_row = prepaint.scroll_row;
+            let visible_rows = prepaint.visible_rows;
+            for (i, (_, _, line)) in rows.iter().enumerate() {
+                if i < scroll_row || i >= scroll_row + visible_rows {
+                    continue;
+                }
+                let y = line_h * (i - scroll_row) as f32;
                 line.paint(
-                    bounds.origin + point(px(0.), line_h * i as f32),
+                    bounds.origin + point(px(0.), y),
                     line_h,
                     gpui::TextAlign::Left,
                     None,

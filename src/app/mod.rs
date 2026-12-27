@@ -195,6 +195,7 @@ impl StarsTermAiApp {
             "就绪".to_string()
         };
         let default_layout = Settings::default();
+        let initial_ai_approval = settings.ai_default_approval;
         let initial_right_panel = None;
         let max_host_id = groups
             .iter()
@@ -204,6 +205,7 @@ impl StarsTermAiApp {
             .unwrap_or(0);
         let local_home = local::home_dir();
         let terminal_focus = cx.focus_handle();
+        let ai_output_focus = cx.focus_handle();
         let (persist_tx, persist_result_rx) = start_persist_worker();
 
         let mut app = Self {
@@ -261,13 +263,15 @@ impl StarsTermAiApp {
             shell_sizes_sent: HashMap::new(),
             pending_resize: HashMap::new(),
             rail_settings_hover: false,
+            ai_input_height: 96.0,
+            ai_input_drag: None,
             ai_input: cx.new(|cx| {
                 let mut input = TextInput::code(cx, "输入运维指令，如排查 CPU 高占用", "");
                 input.set_submit_on_enter(true);
                 input
             }),
             ai_input_session: 0,
-            ai_approval: AiApprovalMode::RequestApproval,
+            ai_approval: initial_ai_approval,
             ai_approval_menu_open: false,
             audit,
             audit_dialog_open: false,
@@ -320,6 +324,13 @@ impl StarsTermAiApp {
             shells: HashMap::new(),
             shell_events: HashMap::new(),
             terminal_focus,
+            ai_output_focus,
+            ai_text_selection: None,
+            ai_selecting: false,
+            terminal_hscroll_drag: None,
+            terminal_scroll_follow: None,
+            pending_terminal_keys: Vec::new(),
+            next_pending_key_id: 1,
             term_selection: None,
             term_selecting: false,
             terminal_composition: None,
@@ -344,17 +355,14 @@ impl StarsTermAiApp {
             this.refresh_terminal_search(true, cx);
         })
         .detach();
-        // 弹窗内修改任意 AI 表单项后，清掉上一次测试结果，避免展示过期状态。
+        // 设置页内修改任意 AI 表单项后立即校验并自动保存；同时让旧测试结果失效。
         for input in [
             app.ai_endpoint_input.clone(),
             app.ai_model_input.clone(),
             app.ai_key_input.clone(),
         ] {
             cx.observe(&input, |this: &mut Self, _, cx| {
-                if this.ai_settings_open && !this.ai_testing && this.ai_test_status.take().is_some()
-                {
-                    cx.notify();
-                }
+                this.on_ai_settings_field_changed(cx);
             })
             .detach();
         }
