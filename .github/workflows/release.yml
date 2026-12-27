@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -138,13 +139,19 @@ jobs:
           }
 
           $body = @{
-            access_token = $env:GITEE_TOKEN
             tag_name = $tag
             name = "Stars TermAI v$version"
             body = $notes
             prerelease = $false
           } | ConvertTo-Json
-          $release = Invoke-RestMethod -Method Post -Uri "$api/releases" -ContentType "application/json" -Body $body
+          # Gitee v5 的 access_token 需要放在查询参数中（SDK 约定），仅写在 JSON body 中会鉴权失败。
+          $tokenQuery = [uri]::EscapeDataString($env:GITEE_TOKEN)
+          try {
+            $release = Invoke-RestMethod -Method Post -Uri "$api/releases?access_token=$tokenQuery" -ContentType "application/json" -Body $body
+          } catch {
+            Write-Host "Gitee 创建 Release 失败：$($_.ErrorDetails.Message)"
+            throw
+          }
           $releaseId = $release.id
           if (-not $releaseId) {
             throw "Gitee Release 创建失败"
