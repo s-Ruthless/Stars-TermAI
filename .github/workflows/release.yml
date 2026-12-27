@@ -142,6 +142,7 @@ jobs:
             tag_name = $tag
             name = "Stars TermAI v$version"
             body = $notes
+            target_commitish = $env:GITHUB_SHA
             prerelease = $false
           } | ConvertTo-Json
           # Gitee v5 的 access_token 需要放在查询参数中（SDK 约定），仅写在 JSON body 中会鉴权失败。
