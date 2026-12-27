@@ -1,0 +1,140 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    env:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+      GITEE_REPO: s-Ruthless/stars-term-ai
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $content = Get-Content Cargo.toml -Raw
+          if ($content -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "无法从 Cargo.toml 读取版本号"
+          }
+          $version = $Matches[1]
+          $tagVersion = ("${{ github.ref_name }}" -replace '^[vV]', '')
+          if ($version -ne $tagVersion) {
+            throw "Tag 版本 $tagVersion 与 Cargo.toml 版本 $version 不一致"
+          }
+          "version=$version" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Test
+        run: cargo test
+
+      - name: Build Release
+        run: cargo build --release
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build Installer
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $iscc = Join-Path "${env:ProgramFiles(x86)}" "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $iscc = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "未找到 Inno Setup 编译器 ISCC.exe"
+          }
+          & $iscc "/DAppVersion=$version" "scripts\installer.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup 打包失败"
+          }
+
+      - name: Generate SHA256
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $file = "dist\Stars-TermAI-Setup-$version.exe"
+          if (-not (Test-Path $file)) {
+            throw "未找到安装包：$file"
+          }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          $fileName = Split-Path $file -Leaf
+          "$hash  $fileName" | Out-File "$file.sha256" -Encoding ascii
+          Get-Content "$file.sha256"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stars-TermAI-Setup-${{ steps.version.outputs.version }}
+          path: |
+            dist/Stars-TermAI-Setup-*.exe
+            dist/Stars-TermAI-Setup-*.exe.sha256
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/Stars-TermAI-Setup-*.exe
+            dist/Stars-TermAI-Setup-*.exe.sha256
+
+      - name: Sync code and tag to Gitee
+        if: ${{ env.GITEE_TOKEN != '' }}
+        shell: pwsh
+        run: |
+          $remote = "https://s-Ruthless:$env:GITEE_TOKEN@gitee.com/$env:GITEE_REPO.git"
+          git remote add gitee $remote 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            git remote set-url gitee $remote
+          }
+          git push gitee "HEAD:refs/heads/main" "refs/tags/${{ github.ref_name }}" --force
+
+      - name: Sync release to Gitee
+        if: ${{ env.GITEE_TOKEN != '' }}
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $tag = "${{ github.ref_name }}"
+          $installer = "dist\Stars-TermAI-Setup-$version.exe"
+          $checksum = "$installer.sha256"
+          $api = "https://gitee.com/api/v5/repos/$env:GITEE_REPO"
+
+          $body = @{
+            access_token = $env:GITEE_TOKEN
+            tag_name = $tag
+            name = "Stars TermAI v$version"
+            body = "Stars TermAI v$version 自动构建发布"
+            prerelease = $false
+          } | ConvertTo-Json
+          $release = Invoke-RestMethod -Method Post -Uri "$api/releases" -ContentType "application/json" -Body $body
+          $releaseId = $release.id
+          if (-not $releaseId) {
+            throw "Gitee Release 创建失败"
+          }
+
+          & curl.exe -sS -f -X POST "$api/releases/$releaseId/attach_files?access_token=$env:GITEE_TOKEN" -F "file=@$installer"
+          if ($LASTEXITCODE -ne 0) {
+            throw "上传安装包到 Gitee 失败"
+          }
+          & curl.exe -sS -f -X POST "$api/releases/$releaseId/attach_files?access_token=$env:GITEE_TOKEN" -F "file=@$checksum"
+          if ($LASTEXITCODE -ne 0) {
+            throw "上传 SHA256 到 Gitee 失败"
+          }
