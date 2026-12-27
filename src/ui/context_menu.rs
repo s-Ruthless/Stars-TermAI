@@ -315,9 +315,7 @@ pub fn render(
                     "新建文件夹…",
                     is_connected,
                     false,
-                    cx.listener(|this, _, window, cx| {
-                        this.new_folder_hint(false, window, cx)
-                    }),
+                    cx.listener(|this, _, window, cx| this.new_folder_hint(false, window, cx)),
                 )
                 .into_any_element(),
             );
@@ -445,9 +443,7 @@ pub fn render(
                     "新建文件夹…",
                     is_connected,
                     false,
-                    cx.listener(|this, _, window, cx| {
-                        this.new_folder_hint(false, window, cx)
-                    }),
+                    cx.listener(|this, _, window, cx| this.new_folder_hint(false, window, cx)),
                 )
                 .into_any_element(),
                 menu_item_enabled(

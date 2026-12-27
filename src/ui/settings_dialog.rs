@@ -900,7 +900,7 @@ fn system_tab(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> Vec<Any
         .into_any_element();
     let update_configured = crate::update::is_configured();
     let update_desc = if update_configured {
-        "启动时检查新版本，发现更新后在状态栏提示版本号"
+        "启动时自动检查新版本，发现更新后在底部状态栏显示提示"
     } else {
         "未配置更新源（src/update.rs 的 Release API 或 STARS_TERMAI_UPDATE_URL 为空），自动检查更新不可用"
     };

@@ -376,6 +376,12 @@ pub struct StarsTermAiApp {
     pub update_status: Option<String>,
     /// 是否正在检查更新。
     pub checking_update: bool,
+    /// 已发现的可安装更新（存在时底部状态栏显示更新提示，点击自动下载安装）。
+    pub available_update: Option<crate::update::UpdateInfo>,
+    /// 是否正在下载更新安装包。
+    pub downloading_update: bool,
+    /// 发现新版本时弹出一次的更新弹窗内容（关闭后保留 available_update 作为底部提示）。
+    pub update_dialog: Option<crate::update::UpdateInfo>,
     /// 上次状态监控自动刷新时间（按设置里的刷新间隔触发）。
     pub(crate) last_monitor_tick: Instant,
     /// 监控进程列表排序：0 原始顺序，1 CPU 降序，2 内存降序。
@@ -528,6 +534,10 @@ pub struct StarsTermAiApp {
     pub caption_hover: Option<CaptionButton>,
     pub caption_tip: Option<CaptionButton>,
     pub caption_tip_seq: u64,
+    /// 页签栏「＋」是否悬停，以及 350ms 后显示的「新会话」提示气泡。
+    pub session_new_hover: bool,
+    pub session_new_tip: bool,
+    pub session_new_tip_seq: u64,
     /// 右侧导航栏图标悬停时显示的提示气泡。
     pub rail_tip: Option<RightPanel>,
     /// 当前鼠标悬停的右侧导航按钮（独立于提示气泡状态，用于稳定绘制 hover 背景）。

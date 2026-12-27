@@ -188,21 +188,42 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> impl In
             el.child(
                 div()
                     .id("session-new")
+                    .group("session-new")
                     .mx(px(2.))
                     .size(px(26.))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(theme::radius_ctrl()))
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme::tint(theme::surface(), 0x88)))
-                    .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx)))
-                    .child(widgets::icon(
-                        icon::PLUS,
-                        theme::ICON_MD,
-                        theme::text_muted(),
-                    )),
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        this.set_session_new_hover(*hovered, cx);
+                    }))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.clear_session_new_tip(cx);
+                        this.new_session(window, cx);
+                    }))
+                    .child(
+                        div()
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(theme::radius_ctrl()))
+                            .group_hover("session-new", |s| {
+                                s.bg(crate::ui::titlebar::caption_hover_bg())
+                            })
+                            .child(
+                                gpui::svg()
+                                    .path(icon::PLUS)
+                                    .size(px(theme::ICON_MD))
+                                    .flex_none()
+                                    .text_color(rgb(theme::text_muted()))
+                                    .group_hover("session-new", |s| {
+                                        s.text_color(rgb(theme::text()))
+                                    }),
+                            ),
+                    ),
             )
         });
 
@@ -215,6 +236,39 @@ pub fn render(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> impl In
         .rounded_t(px((theme::radius_card() - 1.).max(0.)))
         .child(viewport)
         .child(actions)
+}
+
+/// 页签栏「＋」的悬停提示气泡：按中间卡片右缘与右侧导航栏宽度换算到窗口右侧定位。
+pub fn render_new_session_tip(panel_width: Option<f32>) -> impl IntoElement {
+    const ANCHOR_W: f32 = 240.0;
+    const TITLEBAR_H: f32 = 38.0;
+    const DOCK_SIDE: f32 = 12.0;
+    const RAIL_W: f32 = 52.0;
+    let right_dock_w = DOCK_SIDE + RAIL_W + panel_width.map(|w| w + theme::SPACE_3).unwrap_or(0.);
+    // 中间卡片右缘到窗口右缘 = 右侧 dock 宽度 + 中间行 pr(SPACE_3)。
+    // 「＋」中心距卡片右缘 = actions pr(4) + mx(2) + 按钮半径(13)。
+    let center_from_right = right_dock_w + theme::SPACE_3 + theme::SPACE_1 + 2.0 + 13.0;
+    let right_offset = center_from_right - ANCHOR_W / 2.0;
+    div()
+        .absolute()
+        .top(px(TITLEBAR_H + theme::SPACE_3 + TAB_BAR_H + 4.0))
+        .right(px(right_offset))
+        .w(px(ANCHOR_W))
+        .flex()
+        .justify_center()
+        .child(widgets::tooltip("新会话"))
+}
+
+/// 悬停 350ms 后显示「新会话」提示，与标题栏按钮提示节奏一致。
+pub fn schedule_new_session_tip_delay(cx: &mut Context<StarsTermAiApp>, seq: u64) {
+    cx.spawn(async move |this, cx| {
+        let _ = cx
+            .background_executor()
+            .timer(std::time::Duration::from_millis(350))
+            .await;
+        this.update(cx, |this, cx| this.show_session_new_tip_if(seq, cx)).ok();
+    })
+    .detach();
 }
 
 /// 会话页签：一个会话一个页签，只显示会话名称；状态点反映该会话当前终端，× 关闭整个会话。

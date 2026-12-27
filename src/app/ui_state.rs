@@ -1384,4 +1384,41 @@ impl StarsTermAiApp {
             cx.notify();
         }
     }
+
+    // ------------------------------------------------------------ 页签栏「＋」悬停提示
+
+    pub fn set_session_new_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            if self.session_new_hover {
+                return;
+            }
+            self.session_new_hover = true;
+            self.session_new_tip = false;
+            self.session_new_tip_seq = self.session_new_tip_seq.wrapping_add(1);
+            let seq = self.session_new_tip_seq;
+            ui::tab_bar::schedule_new_session_tip_delay(cx, seq);
+            cx.notify();
+        } else if self.session_new_hover {
+            self.session_new_hover = false;
+            self.session_new_tip = false;
+            self.session_new_tip_seq = self.session_new_tip_seq.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    pub fn show_session_new_tip_if(&mut self, seq: u64, cx: &mut Context<Self>) {
+        if self.session_new_tip_seq == seq && self.session_new_hover {
+            self.session_new_tip = true;
+            cx.notify();
+        }
+    }
+
+    pub fn clear_session_new_tip(&mut self, cx: &mut Context<Self>) {
+        if self.session_new_hover || self.session_new_tip {
+            self.session_new_hover = false;
+            self.session_new_tip = false;
+            self.session_new_tip_seq = self.session_new_tip_seq.wrapping_add(1);
+            cx.notify();
+        }
+    }
 }

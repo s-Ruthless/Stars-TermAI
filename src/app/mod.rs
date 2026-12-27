@@ -251,6 +251,9 @@ impl StarsTermAiApp {
             persist_result_rx,
             update_status: None,
             checking_update: false,
+            available_update: None,
+            downloading_update: false,
+            update_dialog: None,
             last_monitor_tick: Instant::now(),
             monitor_process_sort: 0,
             last_clock_sec: 0,
@@ -342,6 +345,9 @@ impl StarsTermAiApp {
             caption_hover: None,
             caption_tip: None,
             caption_tip_seq: 0,
+            session_new_hover: false,
+            session_new_tip: false,
+            session_new_tip_seq: 0,
             rail_tip: None,
             rail_hover_panel: None,
             next_id: max_host_id + 1,
@@ -744,15 +750,103 @@ impl StarsTermAiApp {
                 app.checking_update = false;
                 let current = env!("CARGO_PKG_VERSION");
                 let msg = match result {
-                    Ok(Some(ver)) => format!("发现新版本 v{ver}（当前 v{current}）"),
-                    Ok(None) => format!("已是最新版本（v{current}）"),
-                    Err(err) => format!("检查更新失败：{err}"),
+                    Ok(Some(info)) => {
+                        let msg = format!("发现新版本 v{}（当前 v{current}）", info.version);
+                        app.available_update = Some(info.clone());
+                        app.update_dialog = Some(info);
+                        msg
+                    }
+                    Ok(None) => {
+                        app.available_update = None;
+                        app.update_dialog = None;
+                        format!("已是最新版本（v{current}）")
+                    }
+                    Err(err) => {
+                        app.available_update = None;
+                        app.update_dialog = None;
+                        format!("检查更新失败：{err}")
+                    }
                 };
                 app.update_status = Some(msg.clone());
                 if manual || msg.starts_with("发现新版本") {
                     app.status = msg;
                 }
                 cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 关闭更新弹窗（底部状态栏仍保留「发现新版本」下载提示）。
+    pub fn close_update_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.update_dialog.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 更新弹窗点击「立即更新」：关闭弹窗并开始下载安装。
+    pub fn confirm_update_dialog(&mut self, cx: &mut Context<Self>) {
+        self.update_dialog = None;
+        self.start_update_download(cx);
+        cx.notify();
+    }
+
+    /// 点击底部「发现新版本」提示：重新打开发版更新弹窗（不直接下载）。
+    pub fn open_update_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(info) = self.available_update.clone() {
+            self.update_dialog = Some(info);
+            cx.notify();
+        }
+    }
+
+    /// 点击底部更新提示：后台下载安装包（校验 SHA256）后静默安装并重启到新版本。
+    pub fn start_update_download(&mut self, cx: &mut Context<Self>) {
+        if self.downloading_update {
+            return;
+        }
+        let Some(info) = self.available_update.clone() else {
+            return;
+        };
+        self.downloading_update = true;
+        let msg = format!("正在下载更新 v{}…", info.version);
+        self.update_status = Some(msg.clone());
+        self.status = msg;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let version = info.version.clone();
+            let result =
+                crate::blocking::run(move || crate::update::download_installer(&info)).await;
+            let result = match result {
+                Ok(inner) => inner,
+                Err(err) => Err(err),
+            };
+            this.update(cx, |app, cx| {
+                app.downloading_update = false;
+                match result {
+                    Ok(path) => {
+                        app.update_status = Some(format!("更新 v{version} 下载完成，正在安装…"));
+                        app.status = format!("更新 v{version} 下载完成，正在安装并重启…");
+                        app.persist();
+                        app.flush_persist_sync();
+                        match crate::update::launch_installer(&path) {
+                            Ok(()) => {
+                                app.allow_close = true;
+                                cx.quit();
+                            }
+                            Err(err) => {
+                                app.update_status = Some(err.clone());
+                                app.status = err;
+                                cx.notify();
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        app.update_status = Some(err.clone());
+                        app.status = format!("更新失败：{err}");
+                        cx.notify();
+                    }
+                }
             })
             .ok();
         })

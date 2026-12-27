@@ -18,5 +18,6 @@ pub mod status_bar;
 pub mod tab_bar;
 pub mod text_input;
 pub mod titlebar;
+pub mod update_dialog;
 pub mod views;
 pub mod widgets;

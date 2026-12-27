@@ -256,7 +256,7 @@ impl Default for Settings {
             command_timeout_secs: 30,
             ai_default_approval: crate::model::AiApprovalMode::RequestApproval,
             audit_limit: 500,
-            auto_check_update: crate::update::is_configured(),
+            auto_check_update: true,
             app_background_image: String::new(),
             app_background_transparency: 60,
             left_panel_width: 200.0,
@@ -369,8 +369,8 @@ struct AiFile {
     api_key_enc: String,
 }
 
-/// 当前配置结构版本。v2 起终端光标默认由方块改为竖线。
-const CONFIG_VERSION: u32 = 2;
+/// 当前配置结构版本。v2 起终端光标默认由方块改为竖线；v3 起自动检查更新默认开启。
+const CONFIG_VERSION: u32 = 3;
 
 fn legacy_config_version() -> u32 {
     1
@@ -609,10 +609,14 @@ fn load_from_path(path: &Path) -> LoadedConfig {
         api_key,
     };
     let mut settings = file.settings.sanitized();
-    // v1 配置（没有 config_version 字段）里保存的方块光标来自旧默认值，迁移为新的默认竖线；
-    // 本次迁移后配置以 v2 保存，用户之后主动选择方块不会被再次覆盖。
-    if config_version < CONFIG_VERSION && settings.cursor_style == CursorStyle::Block {
-        settings.cursor_style = CursorStyle::Bar;
+    if config_version < CONFIG_VERSION {
+        // v1 配置（没有 config_version 字段）里保存的方块光标来自旧默认值，迁移为新的默认竖线；
+        // 本次迁移后配置会升级版本，用户之后主动选择方块或关闭自动更新不会被再次覆盖。
+        if config_version < 2 && settings.cursor_style == CursorStyle::Block {
+            settings.cursor_style = CursorStyle::Bar;
+        }
+        // v3：自动检查更新默认开启，旧配置一次性迁移为开启。
+        settings.auto_check_update = true;
     }
     out.settings = settings;
     out.workspace = file.workspace;

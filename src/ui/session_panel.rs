@@ -259,26 +259,61 @@ fn group_block(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(2.))
+                        .gap(px(theme::SPACE_2))
                         .flex_none()
                         .child(
                             div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .h(px(20.))
+                                .min_w(px(20.))
+                                .justify_center()
+                                .px(px(4.))
+                                .rounded_full()
+                                .bg(rgb(theme::accent_wash()))
                                 .text_size(px(theme::TEXT_MICRO))
                                 .line_height(px(theme::LINE_MICRO))
-                                .text_color(rgb(theme::text_faint()))
+                                .text_color(rgb(theme::accent()))
                                 .child(hosts.len().to_string()),
                         )
-                        .child(widgets::icon_button(
-                            ("group-add", idx),
-                            icon::PLUS,
-                            12.,
-                            theme::text_faint(),
-                            cx.listener(move |this, _, window, cx| {
-                                // 不让点「＋」冒泡成折叠 / 展开
-                                cx.stop_propagation();
-                                this.open_new_connection_in_group(group_name.clone(), window, cx)
-                            }),
-                        )),
+                        .child(
+                            div()
+                                .id(("group-add", idx))
+                                .group(format!("group-add-{idx}"))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(26.))
+                                .flex_none()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    // 不让点「＋」冒泡成折叠 / 展开
+                                    cx.stop_propagation();
+                                    this.open_new_connection_in_group(group_name.clone(), window, cx)
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .size(px(24.))
+                                        .rounded(px(theme::radius_ctrl()))
+                                        .group_hover(format!("group-add-{idx}"), |s| {
+                                            s.bg(crate::ui::titlebar::caption_hover_bg())
+                                        })
+                                        .child(
+                                            gpui::svg()
+                                                .path(icon::PLUS)
+                                                .size(px(12.))
+                                                .flex_none()
+                                                .text_color(rgb(theme::text_faint()))
+                                                .group_hover(format!("group-add-{idx}"), |s| {
+                                                    s.text_color(rgb(theme::text()))
+                                                }),
+                                        ),
+                                ),
+                        ),
                 ),
         )
         .child(

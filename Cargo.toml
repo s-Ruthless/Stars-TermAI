@@ -28,6 +28,7 @@ russh-sftp = "4.0"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "fs", "io-util", "time", "sync", "macros"] }
 # AI 助手：OpenAI 兼容 HTTP 接口
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
+sha2 = "0.11"
 futures = "0.3"
 
 [build-dependencies]

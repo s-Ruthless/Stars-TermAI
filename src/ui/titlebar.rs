@@ -157,7 +157,7 @@ pub fn render(
 }
 
 /// 标题栏非关闭按钮（主题切换 / 最小化 / 最大化）统一的悬停填充色。
-fn caption_hover_bg() -> gpui::Rgba {
+pub fn caption_hover_bg() -> gpui::Rgba {
     if theme::is_dark() {
         rgba(0xFFFFFF3A)
     } else {
