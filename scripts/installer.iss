@@ -51,4 +51,7 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "启动 {#AppName}"; Flags: nowait
+; 交互安装：在「完成」页显示默认勾选的「启动 Stars TermAI」，点击完成后启动。
+Filename: "{app}\{#AppExe}"; Description: "启动 {#AppName}"; Flags: nowait postinstall skipifsilent
+; 静默更新安装：直接启动新版程序，保证自动更新后能自动恢复。
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
