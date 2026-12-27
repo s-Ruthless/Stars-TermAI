@@ -3,6 +3,7 @@
 mod ai;
 mod app;
 mod assets;
+mod backup;
 mod blocking;
 mod config;
 mod log;

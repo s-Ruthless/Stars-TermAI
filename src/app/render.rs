@@ -502,6 +502,9 @@ impl Render for StarsTermAiApp {
             .when(self.settings_open, |el| {
                 el.child(ui::settings_dialog::render(self, cx).into_any_element())
             })
+            .when(self.backup_dialog.is_some(), |el| {
+                el.child(ui::backup_dialog::render(self, cx).into_any_element())
+            })
             .when(self.update_dialog.is_some(), |el| {
                 el.child(ui::update_dialog::render(self, cx).into_any_element())
             })
@@ -521,9 +524,7 @@ impl Render for StarsTermAiApp {
                 el.child(ui::titlebar::render_tip(button, maximized).into_any_element())
             })
             .when(self.session_new_tip, |el| {
-                let panel_w = self
-                    .right_panel
-                    .map(|_| eff_right);
+                let panel_w = self.right_panel.map(|_| eff_right);
                 el.child(ui::tab_bar::render_new_session_tip(panel_w).into_any_element())
             })
             .when_some(self.rail_tip, |el, panel| {

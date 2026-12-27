@@ -2,7 +2,7 @@
 
 **Stars TermAI 是一款面向运维场景的 Windows 智能终端工具**，把 SSH 终端、主机监控、远程文件管理和 AI 运维助手整合在一个窗口里，适合日常服务器巡检、故障排查和远程运维。
 
-![版本](https://img.shields.io/badge/version-1.0.0-blue) ![平台](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-lightgrey)
+![版本](https://img.shields.io/badge/version-1.0.1-blue) ![平台](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-lightgrey)
 
 ## 功能特点
 
@@ -102,7 +102,7 @@
 2. 下载最新版本的压缩包
 3. 解压后运行 `stars-termai.exe`
 
-当前版本：**v1.0.0**
+当前版本：**v1.0.1**
 
 ## 快速上手
 

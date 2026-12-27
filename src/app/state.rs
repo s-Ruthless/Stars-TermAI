@@ -327,6 +327,8 @@ pub struct StarsTermAiApp {
     pub(crate) resize_drag: Option<ResizeDrag>,
     /// 通用设置弹窗是否打开。
     pub settings_open: bool,
+    /// 配置导出 / 导入弹窗状态（位于设置弹窗之上）。
+    pub backup_dialog: Option<crate::app::backup::BackupDialogState>,
     pub settings_tab: SettingsTab,
     /// 设置弹窗中当前展开的下拉（终端字体 / 字号）。
     pub settings_dropdown: Option<SettingsDropdown>,

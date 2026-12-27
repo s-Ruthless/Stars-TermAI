@@ -290,7 +290,11 @@ fn group_block(
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     // 不让点「＋」冒泡成折叠 / 展开
                                     cx.stop_propagation();
-                                    this.open_new_connection_in_group(group_name.clone(), window, cx)
+                                    this.open_new_connection_in_group(
+                                        group_name.clone(),
+                                        window,
+                                        cx,
+                                    )
                                 }))
                                 .child(
                                     div()

@@ -223,6 +223,7 @@ impl StarsTermAiApp {
             tab_viewport_w: 0.0,
             resize_drag: None,
             settings_open: false,
+            backup_dialog: None,
             settings_tab: SettingsTab::General,
             settings_dropdown: None,
             bg_slider_track: None,
@@ -1378,6 +1379,7 @@ impl StarsTermAiApp {
 }
 
 mod ai_flow;
+pub(crate) mod backup;
 mod files;
 mod render;
 mod session;

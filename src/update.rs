@@ -112,10 +112,13 @@ fn parse_releases(body: &str, current: &str) -> Result<Option<UpdateInfo>, Strin
     }
     let mut release = releases[0].1.clone();
     if let Some(obj) = release.as_object_mut() {
-        obj.insert("tag_name".to_string(), serde_json::Value::String(tag.clone()));
+        obj.insert(
+            "tag_name".to_string(),
+            serde_json::Value::String(tag.clone()),
+        );
     }
-    let serialized = serde_json::to_string(&release)
-        .map_err(|e| format!("发布信息序列化失败：{e}"))?;
+    let serialized =
+        serde_json::to_string(&release).map_err(|e| format!("发布信息序列化失败：{e}"))?;
     parse_release(&serialized, current)
 }
 

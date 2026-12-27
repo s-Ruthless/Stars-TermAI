@@ -266,7 +266,8 @@ pub fn schedule_new_session_tip_delay(cx: &mut Context<StarsTermAiApp>, seq: u64
             .background_executor()
             .timer(std::time::Duration::from_millis(350))
             .await;
-        this.update(cx, |this, cx| this.show_session_new_tip_if(seq, cx)).ok();
+        this.update(cx, |this, cx| this.show_session_new_tip_if(seq, cx))
+            .ok();
     })
     .detach();
 }
@@ -342,6 +343,7 @@ fn session_tab(
         .child(
             div()
                 .id(("session-close", sid))
+                .group(format!("session-close-{sid}"))
                 .size(px(20.))
                 .flex()
                 .flex_none()
@@ -349,12 +351,19 @@ fn session_tab(
                 .justify_center()
                 .rounded(px(theme::radius_micro()))
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::tint(theme::accent(), 0x24)))
+                .group_hover(format!("session-close-{sid}"), |s| {
+                    s.bg(rgb(theme::red_wash()))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.close_session(sid, cx)))
-                .child(widgets::icon(
-                    icon::X,
-                    theme::ICON_SM,
-                    theme::tab_text_muted(),
-                )),
+                .child(
+                    gpui::svg()
+                        .path(icon::X)
+                        .size(px(theme::ICON_SM))
+                        .flex_none()
+                        .text_color(rgb(theme::tab_text_muted()))
+                        .group_hover(format!("session-close-{sid}"), |s| {
+                            s.text_color(rgb(theme::red()))
+                        }),
+                ),
         )
 }

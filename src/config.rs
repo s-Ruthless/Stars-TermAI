@@ -930,7 +930,6 @@ pub mod secret {
     }
 
     /// 兼容旧测试调用：加密失败返回空串；保存配置请使用 [`SecretProtector`] 以便保留旧密文并提示失败。
-    #[cfg(test)]
     pub fn protect(plain: &str) -> String {
         DpapiProtector.protect(plain).unwrap_or_default()
     }

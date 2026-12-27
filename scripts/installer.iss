@@ -1,8 +1,8 @@
 ; Stars TermAI Windows 安装包脚本（由 Inno Setup 编译）
-; 构建命令：ISCC.exe /DAppVersion=1.0.0 scripts\installer.iss
+; 构建命令：ISCC.exe /DAppVersion=1.0.1 scripts\installer.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.0.1"
 #endif
 
 #define AppName "Stars TermAI"

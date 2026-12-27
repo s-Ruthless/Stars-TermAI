@@ -1045,6 +1045,32 @@ fn system_tab(app: &StarsTermAiApp, cx: &mut Context<StarsTermAiApp>) -> Vec<Any
                 row("自动检查更新", update_desc, auto_update_control),
             ],
         ),
+        group(
+            "配置备份",
+            vec![row(
+                "导出与导入配置",
+                "备份主机分组、连接、AI 配置与全部设置。默认不导出密码和 API Key，也可选择包含本机加密凭据；导入前会自动备份当前配置。",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_2))
+                    .child(widgets::button(
+                        "settings-export-config",
+                        "导出配置",
+                        Tone::Neutral,
+                        true,
+                        cx.listener(|this, _, _, cx| this.open_backup_export_dialog(cx)),
+                    ))
+                    .child(widgets::button(
+                        "settings-import-config",
+                        "导入配置",
+                        Tone::Neutral,
+                        true,
+                        cx.listener(|this, _, _, cx| this.pick_backup_import_file(cx)),
+                    ))
+                    .into_any_element(),
+            )],
+        ),
     ]
 }
 

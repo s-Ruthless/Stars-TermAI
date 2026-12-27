@@ -3,6 +3,7 @@
 pub mod ai_panel;
 pub mod ai_settings_dialog;
 pub mod audit_dialog;
+pub mod backup_dialog;
 pub mod confirm_dialog;
 pub mod context_menu;
 pub mod dialog;
